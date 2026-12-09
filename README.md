@@ -48,17 +48,17 @@ Em qualquer momento, a Ana vê em que etapa o pedido está, com quem e até quan
 
 ## O que dá para fazer
 
-- 🧩 **Desenhar processos sem programar:** as etapas são montadas arrastando formas na tela (início, tarefa, aprovação, decisão, fim).
-- 📝 **Criar formulários sob medida:** texto, número, data, listas, tabelas, anexos e campos que só aparecem quando fazem sentido.
-- 👥 **Definir quem faz cada etapa por função**, como "Gerência Regional" ou "RH", e não por uma pessoa fixa. Se alguém sai de férias ou muda de cargo, o processo continua funcionando.
-- ⏱️ **Prazos em dias úteis**, com aviso de atraso e, se quiser, o pedido seguindo para outra pessoa quando o prazo vence.
-- 🔁 **Reprovar devolvendo:** em vez de encerrar, a reprovação pode mandar o pedido de volta para correção.
-- 🔔 **Avisos** no próprio sistema e por e-mail quando chega uma tarefa ou o pedido muda.
-- 💬 **Comentários e anexos** em cada pedido.
-- 🕓 **Histórico completo:** quem fez o quê e quando, em cada pedido.
-- 🛟 **Área de suporte** para encontrar qualquer pedido pelo número e ver exatamente onde ele parou.
-- 🧪 **Testar antes de publicar:** um processo novo pode ser testado à parte antes de ir para todo mundo, e a publicação final precisa da aprovação de um segundo administrador.
-- 📱 **Funciona no computador e no celular.**
+- **Desenhar processos sem programar:** as etapas são montadas arrastando formas na tela (início, tarefa, aprovação, decisão, fim).
+- **Criar formulários sob medida:** texto, número, data, listas, tabelas, anexos e campos que só aparecem quando fazem sentido.
+- **Definir quem faz cada etapa por função**, como "Gerência Regional" ou "RH", e não por uma pessoa fixa. Se alguém sai de férias ou muda de cargo, o processo continua funcionando.
+- **Prazos em dias úteis**, com aviso de atraso e, se quiser, o pedido seguindo para outra pessoa quando o prazo vence.
+- **Reprovar devolvendo:** em vez de encerrar, a reprovação pode mandar o pedido de volta para correção.
+- **Avisos** no próprio sistema e por e-mail quando chega uma tarefa ou o pedido muda.
+- **Comentários e anexos** em cada pedido.
+- **Histórico completo:** quem fez o quê e quando, em cada pedido.
+- **Área de suporte** para encontrar qualquer pedido pelo número e ver exatamente onde ele parou.
+- **Testar antes de publicar:** um processo novo pode ser testado à parte antes de ir para todo mundo, e a publicação final precisa da aprovação de um segundo administrador.
+- **Funciona no computador e no celular.**
 
 ## Palavras que você vai ver no sistema
 
