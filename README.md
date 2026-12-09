@@ -16,47 +16,89 @@
 
 ## O que é
 
-O **Hardo BPM** é um sistema gratuito e de código aberto para criar e acompanhar os processos do dia a dia de uma empresa, como pedidos de acesso, reembolsos, desligamentos e aprovações.
+Toda empresa tem pedidos que passam por várias pessoas: liberar o acesso de um funcionário novo, reembolsar uma despesa, informar um desligamento. Quando isso corre por e-mail, mensagem ou papel, é comum o pedido se perder, ninguém saber com quem ele está e o prazo passar sem ninguém perceber.
 
-- **Quem cria os processos** desenha cada um numa tela visual, arrastando as etapas, sem precisar programar.
-- **Quem usa** escolhe o processo, preenche um formulário simples e acompanha tudo até o fim.
-- **Quem aprova** recebe as tarefas num só lugar, com prazo e aviso.
+O **Hardo BPM** resolve isso. Ele é um sistema **gratuito e de código aberto** onde:
 
-## Por que usar
+1. a empresa **monta** cada processo uma vez, numa tela visual;
+2. as pessoas **abrem pedidos** preenchendo um formulário simples;
+3. o sistema **leva o pedido** para quem precisa agir, na ordem certa e com prazo;
+4. todo mundo **acompanha** em que etapa o pedido está, até o fim.
 
-- 🧩 **Fácil de montar:** cada processo é desenhado na tela, com formulário e etapas.
-- ✅ **Toda tarefa tem dono e prazo:** ninguém fica sem saber com quem está o pedido.
-- 🔔 **Avisos automáticos** no sistema e por e-mail quando algo muda.
-- 🕓 **Histórico completo** de cada pedido: quem fez o quê e quando.
-- 📱 **Funciona no computador e no celular.**
-- 🔓 **Código aberto:** use, adapte e compartilhe à vontade.
+> **BPM** vem do inglês *Business Process Management*, ou seja, gestão de processos de negócio.
 
-## Experimente
+## Como funciona, na prática
 
-O projeto vem com três processos de exemplo, com pessoas e dados fictícios, para você testar na hora:
+Imagine um **pedido de reembolso**:
 
-| Processo | Para que serve |
+1. **Ana** abre o processo "Reembolso de despesas", preenche o valor, o motivo e anexa a foto da nota.
+2. O sistema envia o pedido para a **gerência da filial dela**, que recebe um aviso e tem **2 dias úteis** para responder.
+3. **Bruno**, o gerente, aprova (ou reprova, explicando o motivo).
+4. Depois de aprovado, o sistema **registra o reembolso sozinho** e avisa a Ana que terminou.
+
+Em qualquer momento, a Ana vê em que etapa o pedido está, com quem e até quando. Se o prazo passar, o atraso aparece em destaque.
+
+## Para quem é
+
+| Quem | O que faz no sistema |
 | --- | --- |
-| **TI.01** · Solicitação de acesso a sistemas | Pedir acesso a sistemas para um novo colaborador |
-| **FIN.01** · Reembolso de despesas | Pedir reembolso de despesas, com aprovação do gestor |
-| **RH.01** · Desligamento de colaborador | Informar um desligamento, do aviso à rescisão |
+| **Quem pede** | Escolhe o processo, preenche o formulário em passos (o rascunho é salvo sozinho) e acompanha o andamento. |
+| **Quem aprova ou executa** | Vê as suas **Pendências**, com as atrasadas primeiro, e aprova, reprova ou conclui cada tarefa. |
+| **Quem administra** | Desenha os processos, cadastra as pessoas e as funções, e ajuda quando algum pedido trava. |
+
+## O que dá para fazer
+
+- 🧩 **Desenhar processos sem programar:** as etapas são montadas arrastando formas na tela (início, tarefa, aprovação, decisão, fim).
+- 📝 **Criar formulários sob medida:** texto, número, data, listas, tabelas, anexos e campos que só aparecem quando fazem sentido.
+- 👥 **Definir quem faz cada etapa por função**, como "Gerência Regional" ou "RH", e não por uma pessoa fixa. Se alguém sai de férias ou muda de cargo, o processo continua funcionando.
+- ⏱️ **Prazos em dias úteis**, com aviso de atraso e, se quiser, o pedido seguindo para outra pessoa quando o prazo vence.
+- 🔁 **Reprovar devolvendo:** em vez de encerrar, a reprovação pode mandar o pedido de volta para correção.
+- 🔔 **Avisos** no próprio sistema e por e-mail quando chega uma tarefa ou o pedido muda.
+- 💬 **Comentários e anexos** em cada pedido.
+- 🕓 **Histórico completo:** quem fez o quê e quando, em cada pedido.
+- 🛟 **Área de suporte** para encontrar qualquer pedido pelo número e ver exatamente onde ele parou.
+- 🧪 **Testar antes de publicar:** um processo novo pode ser testado à parte antes de ir para todo mundo, e a publicação final precisa da aprovação de um segundo administrador.
+- 📱 **Funciona no computador e no celular.**
+
+## Palavras que você vai ver no sistema
+
+| Palavra | O que significa |
+| --- | --- |
+| **Processo** | O "modelo" de um tipo de pedido, como "Reembolso de despesas". É criado uma vez e usado muitas vezes. |
+| **Pedido** (ou protocolo) | Cada vez que alguém usa um processo. Todo pedido ganha um número, como #510042. |
+| **Etapa** | Cada passo do caminho do pedido: preencher, aprovar, registrar, terminar. |
+| **Função** | Um papel na empresa, como "RH" ou "Gerência Regional". As tarefas vão para quem tem a função. |
+| **Pendências** | A lista de tarefas que estão esperando por você. |
+| **Automação** | Uma etapa que o sistema faz sozinho, sem ninguém precisar clicar. |
+
+## Experimente com os exemplos
+
+O projeto já vem com três processos prontos, usando pessoas e dados **fictícios**, para você testar sem montar nada:
+
+| Processo | O que mostra |
+| --- | --- |
+| **TI.01** · Solicitação de acesso a sistemas | Um pedido simples, sem aprovação: enviou, o sistema libera os acessos sozinho. |
+| **FIN.01** · Reembolso de despesas | Um pedido com aprovação do gestor, prazo, tabela de despesas e anexos. |
+| **RH.01** · Desligamento de colaborador | Um processo completo, com vários setores, prazos que escalam e devolução para correção. |
 
 ## Como baixar
 
-**Sem usar programas:** no topo desta página, clique no botão verde **Code** e depois em **Download ZIP**. Descompacte o arquivo numa pasta do seu computador.
+**Jeito mais fácil:** no topo desta página, clique no botão verde **Code** e depois em **Download ZIP**. Descompacte o arquivo numa pasta do seu computador.
 
-**Com o Git:** clique em **Code**, copie o endereço e rode `git clone` seguido do endereço copiado.
+**Se você usa o Git:** clique em **Code**, copie o endereço e rode `git clone` seguido do endereço copiado.
 
 ## Como abrir no seu computador
 
-Você vai precisar instalar uma vez:
+O Hardo BPM tem duas partes que precisam estar ligadas ao mesmo tempo: o **sistema** (que guarda e processa os pedidos) e as **telas** (o que você vê no navegador).
 
-- [Python 3.12](https://www.python.org/downloads/) e o [uv](https://docs.astral.sh/uv/getting-started/installation/)
-- [Node.js](https://nodejs.org/) (a versão LTS)
+**1. Instale os programas necessários** (só na primeira vez):
 
-Depois, abra **dois terminais** na pasta do projeto.
+- [Python 3.12](https://www.python.org/downloads/) e o [uv](https://docs.astral.sh/uv/getting-started/installation/), que rodam o sistema;
+- [Node.js](https://nodejs.org/) (a versão LTS), que roda as telas.
 
-**No primeiro**, ligue o sistema:
+**2. Abra dois terminais** (o "Terminal" no Mac ou o "Prompt de Comando" no Windows) dentro da pasta do projeto.
+
+**3. No primeiro terminal, ligue o sistema:**
 
 ```bash
 cd backend
@@ -64,7 +106,7 @@ uv sync
 uv run uvicorn app.main:app --port 8000
 ```
 
-**No segundo**, ligue as telas:
+**4. No segundo terminal, ligue as telas:**
 
 ```bash
 cd frontend
@@ -72,34 +114,42 @@ npm install
 npm run dev
 ```
 
-Pronto! Abra **http://localhost:5173** no navegador.
+Na primeira vez, esses comandos baixam o que o projeto precisa e podem levar alguns minutos. Deixe os dois terminais abertos enquanto usa o sistema.
+
+**5. Abra no navegador:** **http://localhost:5173**
 
 ## Como entrar
 
-Na tela de entrada, digite um dos nomes abaixo (não precisa de senha):
+Nesta versão de demonstração não há senha: basta digitar um dos nomes abaixo para entrar no papel de cada pessoa.
 
-| Nome | O que você vê |
-| --- | --- |
-| `admin` | Tudo, inclusive a área de criar processos |
-| `ana.ribeiro` | Uma pessoa que abre pedidos |
-| `bruno.costa` | Um gestor que aprova reembolsos |
+| Nome | Quem é | O que vale testar |
+| --- | --- | --- |
+| `ana.ribeiro` | Funcionária de loja | Abrir um reembolso e acompanhar o pedido |
+| `bruno.costa` | Gerente regional | Ver as pendências e aprovar ou reprovar |
+| `admin` | Administrador | Desenhar processos, cadastrar pessoas e ver todos os pedidos |
 
-> [!NOTE]
-> Este é um **protótipo**: os dados são fictícios e ficam só no seu computador. Para voltar ao começo, apague o arquivo `backend/dados/prototipo.pkl`.
+Dica: abra um pedido como `ana.ribeiro`, saia, entre como `bruno.costa` e aprove. Depois volte como `ana.ribeiro` para ver o pedido concluído.
 
-## Quer ajudar?
+## Perguntas frequentes
 
-Toda ajuda é bem-vinda: ideias, correções e melhorias.
+**É gratuito?**
+Sim. O Hardo BPM é de código aberto, sob a licença MIT: você pode usar, copiar e adaptar sem pagar nada, inclusive numa empresa.
 
-1. Faça uma cópia do projeto (botão **Fork**).
-2. Faça a sua mudança.
-3. Envie de volta com um **Pull Request**.
+**Preciso saber programar para criar um processo?**
+Não. Os processos e formulários são montados na própria tela, arrastando e preenchendo campos.
 
-Ao contribuir, use apenas dados fictícios: nada de nomes reais, senhas ou informações de empresas.
+**Meus dados ficam guardados onde?**
+Nesta versão de demonstração, tudo fica só no seu computador, num arquivo dentro da pasta do projeto. Para começar do zero, apague o arquivo `backend/dados/prototipo.pkl`.
+
+**Já dá para usar de verdade na minha empresa?**
+Ainda não: esta é uma versão de **protótipo**, feita para conhecer e testar o sistema. A versão para uso real, com banco de dados e login da empresa, está em construção.
+
+**Funciona no celular?**
+Sim. As telas se ajustam ao tamanho da tela.
 
 ## Licença
 
-O Hardo BPM é distribuído sob a [licença MIT](LICENSE): você pode usar, copiar, modificar e distribuir livremente, inclusive para uso comercial.
+O Hardo BPM é distribuído sob a [licença MIT](LICENSE): você pode usar, copiar, modificar e distribuir livremente, inclusive para uso comercial. Os processos, pessoas e dados que vêm de exemplo são todos fictícios.
 
 ---
 
