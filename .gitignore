@@ -1,0 +1,39 @@
+# Segredos
+.env
+*.env
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Editores / SO
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+*.tsbuildinfo
+frontend/public/marca/fontes/
+
+# Configuração pessoal do Claude Code
+.claude/settings.local.json
+
+# Ferramentas de terceiros que geram arquivos locais
+.github/modernize/
+
+# Notas locais entre sessões (podem citar sistemas internos de quem usa)
+SEGUIMENTO.md
+
+# Dados do protótipo guardados pela API (podem ter nomes de pessoas)
+backend/dados/
+
+# Mapeamentos de processos de outra plataforma (nomes internos de procedures, views e tabelas)
+mapeamentos/

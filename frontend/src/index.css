@@ -1,0 +1,117 @@
+/* Ordem das camadas: o CSS antigo (legado) fica acima do reset e abaixo dos utilitários,
+   para os componentes novos sempre prevalecerem enquanto as telas são migradas. */
+@layer theme, base, legado, components, utilities;
+
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./styles.css" layer(legado);
+@import "./hover.css" layer(legado);
+
+/*
+ * Tema neutro: claro e minimalista.
+ * Base branca e cinza (zinc), acento índigo, fonte Inter, cantos arredondados suaves.
+ * Variáveis no padrão shadcn/ui.
+ */
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --background: #fafafa;
+  --foreground: #18181b;
+  --card: #ffffff;
+  --card-foreground: #18181b;
+  --popover: #ffffff;
+  --popover-foreground: #18181b;
+  --primary: #4f46e5;
+  --primary-foreground: #ffffff;
+  --secondary: #eef2ff;
+  --secondary-foreground: #312e81;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #6366f1;
+  --sucesso: #16a34a;
+  --aviso: #d97706;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sucesso: var(--sucesso);
+  --color-aviso: var(--aviso);
+
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@layer base {
+  /* campos de número: só digitar, sem as setinhas de aumentar/diminuir */
+  input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+  h1, h2, h3 {
+    @apply font-semibold tracking-tight;
+  }
+  button:not(:disabled), [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- modelador BPMN (bpmn-js) ---------- */
+.modelador-bpmn .djs-palette { display: none; }
+.modelador-bpmn .bjs-powered-by { opacity: 0.25; transform: scale(0.7); }
+.modelador-bpmn .djs-context-pad .entry:hover { background: color-mix(in oklab, var(--primary) 12%, transparent); border-radius: 6px; }
+.modelador-bpmn .djs-element.hover .djs-outline,
+.modelador-bpmn .djs-element.selected .djs-outline { stroke: var(--primary); stroke-width: 2px; }
+.modelador-bpmn .com-problema .djs-visual > :first-child { stroke: #dc2626 !important; stroke-width: 2.5px !important; }
+.modelador-bpmn .djs-direct-editing-parent { font-family: Inter, sans-serif !important; }
+.modelador-bpmn .djs-context-pad .entry[data-action="append.intermediate-event"],
+.modelador-bpmn .djs-context-pad .entry[data-action="append.text-annotation"] { display: none; }
+
+/* Fluxo do pedido (Protocolos): etapas pintadas conforme o andamento */
+.fluxo-pedido .djs-element.etapa-feito .djs-visual > :is(rect, circle, polygon) { fill: #d1fae5 !important; stroke: #059669 !important; }
+.fluxo-pedido .djs-element.etapa-atual .djs-visual > :is(rect, circle, polygon) { fill: #e0e7ff !important; stroke: #4f46e5 !important; stroke-width: 3px !important; }
+.fluxo-pedido .djs-element.etapa-erro .djs-visual > :is(rect, circle, polygon) { fill: #fee2e2 !important; stroke: #dc2626 !important; stroke-width: 3px !important; }
+.fluxo-pedido .djs-element.etapa-cancelado .djs-visual > :is(rect, circle, polygon) { fill: #f4f4f5 !important; stroke: #a1a1aa !important; }
+.fluxo-pedido .djs-element.etapa-cancelado .djs-visual text { fill: #a1a1aa !important; }
+.fluxo-pedido .djs-element.seta-percorrida .djs-visual > path { stroke: #059669 !important; stroke-width: 2.5px !important; }
+.fluxo-pedido .djs-element.etapa-atual .djs-visual > rect { animation: etapa-pulsa 1.6s ease-in-out infinite; }
+@keyframes etapa-pulsa { 50% { stroke-opacity: 0.45; } }
+.fluxo-pedido, .fluxo-pedido * { user-select: none; }
+.fluxo-pedido :focus, .fluxo-pedido:focus, .fluxo-pedido .djs-container:focus { outline: none !important; box-shadow: none !important; }

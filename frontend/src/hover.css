@@ -1,0 +1,73 @@
+/*
+ * Respostas ao passar o mouse nas telas que ainda usam o CSS antigo (styles.css).
+ * Os componentes novos (Tailwind) já trazem os seus próprios efeitos.
+ */
+@media (hover: hover) {
+  .cartao-processo,
+  a.cartao-linha,
+  a.cartao-pedido,
+  .cartao.area,
+  .no-etapa {
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+  }
+  .cartao-processo:hover,
+  a.cartao-linha:hover,
+  a.cartao-pedido:hover,
+  .cartao.area:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 14px 30px -14px rgba(15, 23, 42, 0.28);
+    border-color: var(--taffy);
+  }
+  .cartao-processo .acao-processo {
+    transition: transform 0.2s ease;
+  }
+  .cartao-processo:hover .acao-processo {
+    transform: translateX(4px);
+  }
+  .no-etapa:hover {
+    box-shadow: 0 10px 24px -12px rgba(15, 23, 42, 0.3);
+  }
+
+  .botao {
+    transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+  }
+  .botao:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 16px -8px rgba(15, 23, 42, 0.45);
+  }
+  .botao:active:not(:disabled) {
+    transform: translateY(0) scale(0.98);
+  }
+
+  .tabela tbody tr {
+    transition: background-color 0.15s ease;
+  }
+  .tabela tbody tr:hover {
+    background: rgba(243, 234, 223, 0.55);
+  }
+
+  .lista-campos-editor li,
+  .item-campo,
+  .evento,
+  .lista-historico li {
+    transition: background-color 0.15s ease;
+  }
+  .lista-campos-editor li:hover:not(.ativo),
+  .lista-historico li:hover {
+    background: rgba(243, 234, 223, 0.5);
+  }
+
+  a,
+  .botao-link {
+    transition: color 0.15s ease, text-decoration-color 0.15s ease;
+  }
+  .campo-form input:hover:not(:focus):not([readonly]),
+  .campo-form select:hover:not(:focus):not(:disabled),
+  .campo-form textarea:hover:not(:focus),
+  .busca input:hover:not(:focus) {
+    border-color: #a1a1aa;
+  }
+  .opcao:hover {
+    color: var(--avocado);
+  }
+}
