@@ -20,9 +20,12 @@ class Arquivo:
     enviado_por: str
     em: datetime = field(default_factory=lambda: datetime.now(UTC))
 
+    def _impressao(self) -> str:
+        return self.id  # o arquivo não muda depois de enviado
+
 
 class AnexosMemoria:
-    _PERSISTIR = ("_arquivos",)  # o que vai para o arquivo do protótipo
+    _PERSISTIR = ("_arquivos",)  # o que vai para o banco
 
     def __init__(self) -> None:
         self._arquivos: dict[str, Arquivo] = {}

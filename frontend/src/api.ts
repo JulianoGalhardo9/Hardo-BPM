@@ -63,16 +63,71 @@ export interface Usuario {
   eh_dev: boolean;
   perfil: "usuario" | "gerente" | "admin";
   lojas: string[];
+  /** Entra com senha do sistema (pode trocá-la). */
+  tem_senha?: boolean;
+  /** Senha provisória: a tela pede uma nova antes de seguir. */
+  trocar_senha?: boolean;
 }
 
 export type Ambiente = "dev" | "hml" | "prod";
 
 export interface ConfigLogin {
-  okta: boolean;
+  /** Login com e-mail e senha do próprio sistema. */
+  senha: boolean;
+  /** Login corporativo (OIDC) configurado, com o texto do botão. */
+  oidc: boolean;
+  oidc_nome: string;
   dev_login: boolean;
+  /** Instalação nova, sem nenhum admin: a tela cria o primeiro. */
+  precisa_instalar: boolean;
   ambiente: Ambiente;
   /** Só em desenvolvimento: o admin pode ver o sistema como em produção. */
   pode_trocar_modo?: boolean;
+}
+
+export type UsoFonte = "lista" | "consulta" | "acao" | "responsavel";
+
+/** Algo que os processos podem ler ou executar (Administração › Fontes de dados). */
+export interface Fonte {
+  nome: string;
+  origem: "sql" | "http" | "exemplo";
+  tipo: UsoFonte;
+  objeto: string;
+  descricao: string;
+  parametros: string[];
+  colunas: string[];
+  habilitado: boolean;
+  em_uso: string[];
+  metodo: string;
+  url: string;
+  cabecalhos: Record<string, string>;
+  caminho_resposta: string;
+  atualizado_por: string | null;
+}
+
+export interface Fontes {
+  sql_configurado: boolean;
+  objetos: Fonte[];
+}
+
+export interface ObjetoDescoberto {
+  nome: string;
+  objeto: string;
+  parametros: string[];
+  colunas: string[];
+  liberado: boolean;
+}
+
+export interface FonteHttpEntrada {
+  nome: string;
+  tipo: UsoFonte;
+  descricao: string;
+  metodo: "GET" | "POST" | "PUT";
+  url: string;
+  cabecalhos: Record<string, string>;
+  parametros: string[];
+  colunas: string[];
+  caminho_resposta: string;
 }
 
 /** O que a importação de um processo vai fazer (nada é gravado ainda). */
@@ -117,6 +172,8 @@ export interface UsuarioAdmin {
   cadastrado_por: string | null;
   criado_em: string;
   ultimo_login_em: string | null;
+  tem_senha?: boolean;
+  trocar_senha?: boolean;
 }
 
 /** Acesso ao sistema. "gerente" só aparece em registros antigos do histórico. */
@@ -153,7 +210,7 @@ export interface EventoUsuario {
   em: string;
   por: string;
   alvo: string;
-  acao: "cadastrou" | "mudou_perfil" | "mudou_subfuncao" | "removeu" | "apagou";
+  acao: "cadastrou" | "mudou_perfil" | "mudou_subfuncao" | "definiu_senha" | "removeu" | "apagou";
   perfil: Perfil;
   marcas: string[];
   lojas: string[];
@@ -630,6 +687,39 @@ export const api = {
       body: JSON.stringify({ login }),
     }),
   logout: () => requisicao<{ ok: boolean }>("/auth/logout", { method: "POST" }),
+  loginSenha: async (usuario: string, senha: string) => {
+    try {
+      return await requisicao<Usuario>("/auth/login", { method: "POST", body: JSON.stringify({ usuario, senha }) });
+    } catch (e) {
+      if (e instanceof NaoAutenticado) throw new Error("Usuário ou senha incorretos.");
+      throw e;
+    }
+  },
+  instalar: (nome: string, email: string, senha: string) =>
+    requisicao<Usuario>("/auth/instalacao", { method: "POST", body: JSON.stringify({ nome, email, senha }) }),
+  trocarSenha: (atual: string, nova: string) =>
+    requisicao<Usuario>("/auth/senha", { method: "POST", body: JSON.stringify({ atual, nova }) }),
+  definirSenhaProvisoria: (id: number, senha: string) =>
+    requisicao<UsuarioAdmin>(`/api/admin/usuarios/${id}/senha`, { method: "POST", body: JSON.stringify({ senha }) }),
+  fontes: () => requisicao<Fontes>("/api/admin/fontes"),
+  descobrirSql: () => requisicao<ObjetoDescoberto[]>("/api/admin/fontes/sql/descobrir"),
+  liberarSql: (nome: string, tipo: UsoFonte, descricao: string) =>
+    requisicao<Fonte>("/api/admin/fontes/sql", { method: "POST", body: JSON.stringify({ nome, tipo, descricao }) }),
+  atualizarSql: (nome: string) =>
+    requisicao<Fonte>(`/api/admin/fontes/sql/${encodeURIComponent(nome)}/atualizar`, { method: "POST" }),
+  gravarHttp: (dados: FonteHttpEntrada) =>
+    requisicao<Fonte>("/api/admin/fontes/http", { method: "PUT", body: JSON.stringify(dados) }),
+  mudarFonte: (nome: string, dados: { habilitado?: boolean; tipo?: UsoFonte; descricao?: string }) =>
+    requisicao<Fonte>(`/api/admin/fontes/${encodeURIComponent(nome)}`, { method: "PATCH", body: JSON.stringify(dados) }),
+  removerFonte: async (nome: string) => {
+    const r = await fetch(`/api/admin/fontes/${encodeURIComponent(nome)}`, { method: "DELETE", credentials: "same-origin" });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? `Erro ${r.status}`);
+  },
+  testarFonte: (nome: string, parametros: Record<string, string>) =>
+    requisicao<{ linhas: Record<string, unknown>[]; total: number }>(
+      `/api/admin/fontes/${encodeURIComponent(nome)}/testar`,
+      { method: "POST", body: JSON.stringify({ parametros }) },
+    ),
   processos: (q = "") =>
     requisicao<ProcessoResumo[]>(`/api/processos?q=${encodeURIComponent(q)}`),
   processo: (codigo: string, inicio?: string) =>
@@ -737,10 +827,13 @@ export const api = {
   catalogo: () => requisicao<ProcedureCatalogo[]>("/api/admin/catalogo"),
   usuarios: () => requisicao<UsuarioAdmin[]>("/api/admin/usuarios"),
   historicoUsuarios: () => requisicao<EventoUsuario[]>("/api/admin/usuarios/historico"),
-  cadastrarUsuario: (email: string, perfil: Perfil, funcoes: string[], marcas: string[], lojas: string[]) =>
+  cadastrarUsuario: (
+    email: string, perfil: Perfil, funcoes: string[], marcas: string[], lojas: string[],
+    extra: { nome?: string; senha?: string } = {},
+  ) =>
     requisicao<UsuarioAdmin>("/api/admin/usuarios", {
       method: "POST",
-      body: JSON.stringify({ email, perfil, funcoes, marcas, lojas }),
+      body: JSON.stringify({ email, perfil, funcoes, marcas, lojas, nome: extra.nome || null, senha: extra.senha || null }),
     }),
   mudarPerfil: (id: number, perfil: Perfil) =>
     requisicao<UsuarioAdmin>(`/api/admin/usuarios/${id}`, {

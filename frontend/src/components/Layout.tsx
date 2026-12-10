@@ -9,12 +9,12 @@ import {
   Database,
   LayoutGrid,
   ListChecks,
+  KeyRound,
   LogOut,
   MonitorCheck,
   Search,
   Settings,
   Settings2,
-  ShieldAlert,
   Users,
   Workflow,
   Wrench,
@@ -144,7 +144,6 @@ export default function Layout({ usuario, aoSair }: { usuario: Usuario; aoSair: 
     { rotulo: "Usuários", para: "/admin/usuarios", icone: Users },
     { rotulo: "Construtor", para: "/admin/construtor", icone: Workflow },
     { rotulo: "Fontes de dados", para: "/admin/catalogo", icone: Database },
-    { rotulo: "Fila de atenção", para: "/admin/atencao", icone: ShieldAlert },
     { rotulo: "E-mails", para: "/admin/emails", icone: Mail },
     { rotulo: "Log de acessos", para: "/admin/acessos", icone: ClipboardList },
   ];
@@ -186,6 +185,11 @@ export default function Layout({ usuario, aoSair }: { usuario: Usuario; aoSair: 
             </DropdownMenuItem>
             <DropdownMenuSeparator />
           </>
+        )}
+        {usuario.tem_senha && (
+          <DropdownMenuItem onSelect={() => navegar("/conta/senha")}>
+            <KeyRound /> Trocar senha
+          </DropdownMenuItem>
         )}
         <DropdownMenuItem onSelect={aoSair}>
           <LogOut /> Sair

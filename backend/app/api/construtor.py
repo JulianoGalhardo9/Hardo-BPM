@@ -28,7 +28,8 @@ from app.api.processos import (
     le_um_valor,
     opcoes,
 )
-from app.catalogo.simulado import TIPOS_DO_FORMULARIO, CatalogoSimulado, ProcedureNaoLiberada
+from app.catalogo.catalogo import LeitorCatalogo
+from app.catalogo.simulado import TIPOS_DO_FORMULARIO, ProcedureNaoLiberada
 from app.construtor import mudancas as mudancas_mod
 from app.construtor import pacote as pacote_mod
 from app.construtor.bpmn import gerar as gerar_bpmn
@@ -95,7 +96,7 @@ class PedidoOpcoes(BaseModel):
     valores: dict[str, Any] = {}
 
 
-def _info_catalogo(catalogo: CatalogoSimulado) -> dict[str, ProcedureInfo]:
+def _info_catalogo(catalogo: LeitorCatalogo) -> dict[str, ProcedureInfo]:
     return {
         p.nome: ProcedureInfo(
             p.tipo,
@@ -107,7 +108,7 @@ def _info_catalogo(catalogo: CatalogoSimulado) -> dict[str, ProcedureInfo]:
     }
 
 
-def _problemas(p: Processo, catalogo: CatalogoSimulado) -> list[ProblemaSaida]:
+def _problemas(p: Processo, catalogo: LeitorCatalogo) -> list[ProblemaSaida]:
     return [
         ProblemaSaida(onde=x.onde, item=x.item, mensagem=x.mensagem)
         for x in verificar(p, _info_catalogo(catalogo), _funcoes())
@@ -149,7 +150,7 @@ def _rascunho_ou_404(repo: RepoDep, codigo: str) -> Processo:
     return _com_desenho(base).model_copy(update={"versao": repo.proxima_versao(codigo)})
 
 
-def _saida(repo: RepoDep, p: Processo, catalogo: CatalogoSimulado) -> Rascunho:
+def _saida(repo: RepoDep, p: Processo, catalogo: LeitorCatalogo) -> Rascunho:
     publicado = repo.obter(p.codigo)
     return Rascunho(
         processo=p.model_dump(by_alias=True),
@@ -257,7 +258,7 @@ def descartar_rascunho(codigo: str, repo: RepoDep) -> None:
     repo.descartar_rascunho(codigo)
 
 
-def _conferir_verificacao(p: Processo, catalogo: CatalogoSimulado) -> None:
+def _conferir_verificacao(p: Processo, catalogo: LeitorCatalogo) -> None:
     problemas = _problemas(p, catalogo)
     if problemas:
         raise HTTPException(
@@ -612,7 +613,7 @@ def apagar(codigo: str, eu: DevDep, repo: RepoDep) -> None:
     repo.excluir(codigo, por=eu.login, em=agora_local())
 
 
-def _no_catalogo(catalogo: CatalogoSimulado, campo: Campo) -> bool:
+def _no_catalogo(catalogo: LeitorCatalogo, campo: Campo) -> bool:
     """O objeto do campo existe no catálogo, é de uso do formulário e do tipo escolhido."""
     fonte = campo.lista
     return fonte is not None and any(
@@ -750,7 +751,7 @@ class PreviaImportacao(BaseModel):
 
 
 def _ler_pacote(
-    corpo: dict[str, Any], repo: RepoDep, catalogo: CatalogoSimulado
+    corpo: dict[str, Any], repo: RepoDep, catalogo: LeitorCatalogo
 ) -> tuple[pacote_mod.Pacote, pacote_mod.Importado]:
     try:
         pacote = pacote_mod.ler(corpo)

@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.config import Ambiente, Settings, get_settings
-from app.infra.okta import perfil_do_token
+from app.infra.oidc import perfil_do_token
 from app.infra.usuarios import RepositorioUsuariosMemoria
 
 
@@ -47,8 +47,11 @@ def test_logout_encerra_sessao(cliente: TestClient) -> None:
 
 def test_config_login_em_dev(cliente: TestClient) -> None:
     assert cliente.get("/auth/config").json() == {
-        "okta": False,
+        "senha": True,
+        "oidc": False,
+        "oidc_nome": "",
         "dev_login": True,
+        "precisa_instalar": False,
         "ambiente": "dev",
         "pode_trocar_modo": True,
     }
@@ -58,20 +61,34 @@ def test_dev_login_nao_existe_em_producao(cliente_producao: TestClient) -> None:
     r = cliente_producao.post("/auth/dev-login", json={"login": "admin"})
     assert r.status_code == 404
     assert cliente_producao.get("/auth/config").json() == {
-        "okta": True,
+        "senha": True,
+        "oidc": True,
+        "oidc_nome": "Entrar com a conta da empresa",
         "dev_login": False,
+        "precisa_instalar": True,  # instalação nova: ainda sem admin
         "ambiente": "prod",
         "pode_trocar_modo": False,
     }
 
 
-def test_okta_nao_configurado_em_dev(cliente: TestClient) -> None:
+def test_login_corporativo_nao_configurado_em_dev(cliente: TestClient) -> None:
     assert cliente.get("/auth/login").status_code == 503
 
 
 def test_producao_exige_segredos() -> None:
     with pytest.raises(ValidationError):
         Settings(ambiente=Ambiente.PRODUCAO, _env_file=None)
+    with pytest.raises(ValidationError):  # sem senha e sem login corporativo: ninguém entra
+        Settings(
+            ambiente=Ambiente.PRODUCAO, session_secret="x" * 40, login_senha=False, _env_file=None
+        )
+
+
+def test_variaveis_antigas_do_okta_continuam_valendo(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BPM_OKTA_ISSUER", "https://exemplo.okta.com")
+    monkeypatch.setenv("BPM_OKTA_CLIENT_ID", "c")
+    monkeypatch.setenv("BPM_OKTA_CLIENT_SECRET", "s")
+    assert Settings(_env_file=None).oidc_configurado
 
 
 def test_perfil_do_token_okta() -> None:
@@ -95,34 +112,22 @@ def test_perfil_do_token_sem_grupos() -> None:
     assert perfil.grupos == ()
 
 
-def test_sem_banco_configurado_retorna_503(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_homologacao_sem_dev_login(monkeypatch: pytest.MonkeyPatch) -> None:
     from fastapi.testclient import TestClient as Cliente
 
-    from app.infra import db
     from app.main import create_app
 
-    monkeypatch.setattr(db, "get_settings", lambda: Settings(_env_file=None))
-    db.get_engine.cache_clear()
-    prod = Settings(
+    hml = Settings(
         ambiente=Ambiente.HOMOLOGACAO,
         session_secret="x" * 40,
-        okta_issuer="https://exemplo.okta.com",
-        okta_client_id="c",
-        okta_client_secret="s",
         dev_login_habilitado=True,
         _env_file=None,
     )
-    app = create_app(prod)
-    app.dependency_overrides[get_settings] = lambda: prod
+    app = create_app(hml)
+    app.dependency_overrides[get_settings] = lambda: hml
     with Cliente(app) as c:
         r = c.get("/auth/config")
         assert r.json()["dev_login"] is False
-    monkeypatch.setattr(db, "get_settings", lambda: prod)
-    from app.api.deps import get_repositorio_usuarios
-
-    gen = get_repositorio_usuarios(prod)
-    with pytest.raises(db.BancoNaoConfigurado):
-        next(gen)
 
 
 def test_dev_sem_banco_usa_memoria() -> None:
@@ -153,7 +158,7 @@ def test_admin_liberado_para_dev(cliente: TestClient) -> None:
     cliente.post("/auth/dev-login", json={"login": "Admin"})
     r = cliente.get("/api/admin/areas")
     assert r.status_code == 200
-    assert {a["id"] for a in r.json()} == {"usuarios", "construtor", "catalogo", "atencao"}
+    assert {a["id"] for a in r.json()} == {"usuarios", "construtor", "catalogo"}
 
 
 def test_grupo_dev_configuravel(repo: RepositorioUsuariosMemoria) -> None:

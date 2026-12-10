@@ -28,7 +28,7 @@ from app.api.processos import (
     opcoes,
     recalcular_valores,
 )
-from app.catalogo.simulado import CatalogoSimulado
+from app.catalogo.catalogo import LeitorCatalogo
 from app.construtor.acesso import formulario_da_tarefa, ocultos_no_pedido
 from app.construtor.definicao import Processo, TipoEtapa
 from app.formularios.esquema import Campo, Exibicao, Formulario, TipoCampo
@@ -204,7 +204,7 @@ def _nomes(usuarios: RepoUsuariosDep) -> dict[str, str]:
     return {u.login: u.nome for u in usuarios.listar()}
 
 
-def _texto(campo: Campo, valor: Any, dados: dict[str, Any], catalogo: CatalogoSimulado) -> str:
+def _texto(campo: Campo, valor: Any, dados: dict[str, Any], catalogo: LeitorCatalogo) -> str:
     if valor in (None, "", []):
         return "—"
     if campo.tipo == TipoCampo.LISTA and campo.lista and campo.lista.exibicao == Exibicao.LISTA:
@@ -247,7 +247,7 @@ def _cita_anexo(valor: Any, anexo_id: str) -> bool:
     return False
 
 
-def _dados_legiveis(p: Processo, inst: Instancia, catalogo: CatalogoSimulado) -> list[PassoLido]:
+def _dados_legiveis(p: Processo, inst: Instancia, catalogo: LeitorCatalogo) -> list[PassoLido]:
     visiveis = {c.id for c in campos_visiveis(p.formulario, inst.dados)}
     # vazios que não fazem falta: a parte das atividades ainda não feita e o que o início
     # usado escondeu
@@ -372,7 +372,7 @@ def _pedido(
     p: Processo,
     usuario: UsuarioLogado,
     nomes: dict[str, str],
-    catalogo: CatalogoSimulado,
+    catalogo: LeitorCatalogo,
 ) -> Pedido:
     aberta = inst.tarefa_aberta()
     resumo = _tarefa_aberta(aberta, p, usuario, nomes) if aberta else None
@@ -469,7 +469,7 @@ def _versao_do_pedido(repo: RepoDep, inst: Instancia) -> Processo:
 
 
 def _dados_da_etapa(
-    p: Processo, inst: Instancia, t: Tarefa, envio: Decisao, catalogo: CatalogoSimulado
+    p: Processo, inst: Instancia, t: Tarefa, envio: Decisao, catalogo: LeitorCatalogo
 ) -> dict[str, Any]:
     """Confere os campos que a etapa pede e devolve o que vai para os dados do pedido.
 

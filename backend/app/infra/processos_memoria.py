@@ -62,7 +62,7 @@ class EnvioProducao:
 class RepositorioProcessosMemoria:
     """Versões publicadas são imutáveis; o rascunho é a única coisa editável."""
 
-    _PERSISTIR = (  # o que vai para o arquivo do protótipo
+    _PERSISTIR = (  # o que vai para o banco
         "_versoes",
         "_publicacoes",
         "_rascunhos",

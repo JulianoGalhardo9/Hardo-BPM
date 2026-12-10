@@ -4,19 +4,26 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.api import admin, auth, construtor, deps, pedidos, processos, suporte
-from app.config import Ambiente, Settings, get_settings
-from app.infra.db import BancoNaoConfigurado
+from app.api import admin, auth, construtor, deps, fontes, pedidos, processos, suporte
+from app.catalogo.catalogo import Catalogo
+from app.catalogo.sql import ExportadorSql
+from app.config import Settings, get_settings
+from app.infra.armazem import ArmazemBanco
 from app.infra.exemplos import funcoes_exemplo, processos_exemplo, usuarios_exemplo
+from app.infra.funcoes import RepositorioFuncoesMemoria
 from app.infra.logs import configurar_logs
-from app.infra.okta import criar_oauth
-from app.infra.persistencia import ArquivoDados
+from app.infra.oidc import criar_oauth
+from app.infra.processos_memoria import RepositorioProcessosMemoria
+from app.infra.usuarios import RepositorioUsuariosMemoria
 
 _ALTERA = {"POST", "PUT", "PATCH", "DELETE"}
 INTERVALO_PRAZOS = 300  # segundos entre uma conferência de prazos vencidos e outra
@@ -24,8 +31,8 @@ _log = logging.getLogger(__name__)
 
 
 def completar_exemplos() -> None:
-    """Arquivo do protótipo gravado antes de um exemplo novo existir (ex.: o RH.01): entram
-    o processo, as pessoas e as funções que faltam. Nada que já está lá é mudado."""
+    """Banco gravado antes de um exemplo novo existir (ex.: o RH.01): entram o processo, as
+    pessoas e as funções que faltam. Nada que já está lá é mudado."""
     for p in processos_exemplo():
         processos._repo.incluir_exemplo(p)
     usuarios = deps._repo_memoria
@@ -40,9 +47,8 @@ def completar_exemplos() -> None:
             funcoes.incluir_exemplo(f)
 
 
-async def conferir_prazos(arquivo: ArquivoDados | None) -> None:
-    """Job do protótipo: etapas com prazo vencido seguem para "se o prazo vencer, ir para".
-    No MVP vira o worker (APScheduler) descrito no CLAUDE.md."""
+async def conferir_prazos(armazem: ArmazemBanco | None) -> None:
+    """Job da API: etapas com prazo vencido seguem para "se o prazo vencer, ir para"."""
     while True:
         await asyncio.sleep(INTERVALO_PRAZOS)
         try:
@@ -54,16 +60,16 @@ async def conferir_prazos(arquivo: ArquivoDados | None) -> None:
             )
             if mudaram:
                 _log.info("prazos vencidos: %s", ", ".join(mudaram))
-                if arquivo:
-                    arquivo.salvar()
+                if armazem:
+                    await run_in_threadpool(armazem.salvar)
         except Exception:  # o job não pode morrer por um pedido com problema
             _log.exception("erro ao conferir prazos")
 
 
-def arquivo_do_prototipo(caminho: str) -> ArquivoDados:
-    """Os repositórios em memória que vão para o arquivo (lidos na hora: os testes os trocam)."""
-    return ArquivoDados(
-        caminho,
+def armazem_da_api(url: str) -> ArmazemBanco:
+    """Os repositórios em memória que vão para o banco (lidos na hora: os testes os trocam)."""
+    return ArmazemBanco(
+        url,
         {
             "usuarios": lambda: deps._repo_memoria,
             "funcoes": lambda: deps._repo_funcoes,
@@ -73,21 +79,48 @@ def arquivo_do_prototipo(caminho: str) -> ArquivoDados:
             "emails": lambda: deps._emails,
             "processos": lambda: processos._repo,
             "lojas": lambda: processos._lojas,
+            "fontes": lambda: processos._catalogo.fontes,
         },
     )
+
+
+def preparar_repositorios(com_exemplos: bool) -> None:
+    """Repositórios novos. Sem exemplos, a instalação de uma empresa começa vazia (o primeiro
+    admin é criado na tela de login); depois o armazém traz o que já está no banco."""
+    processos._repo = RepositorioProcessosMemoria(processos_exemplo() if com_exemplos else [])
+    deps._repo_memoria = RepositorioUsuariosMemoria(usuarios_exemplo() if com_exemplos else None)
+    deps._repo_funcoes = RepositorioFuncoesMemoria(funcoes_exemplo() if com_exemplos else [])
+
+
+class Telas(StaticFiles):
+    """Serve as telas compiladas; caminhos das telas (ex.: /processos) devolvem o index.html."""
+
+    async def get_response(self, path: str, scope: Any) -> Response:
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as erro:
+            if erro.status_code != 404:
+                raise
+            return await super().get_response("index.html", scope)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configurar_logs()
 
-    arquivo = arquivo_do_prototipo(settings.arquivo_dados) if settings.guardar_em_arquivo else None
+    preparar_repositorios(settings.carregar_exemplos)
+    processos._catalogo = Catalogo(settings, com_exemplos=settings.carregar_exemplos)
+    if settings.exportacao_gravar and processos._catalogo.sql is not None:
+        # Exportar dados ligado de propósito: grava nas tabelas configuradas em cada processo
+        processos.EXPORTADOR = ExportadorSql(processos._catalogo.sql)
+    url = settings.url_banco
+    armazem = armazem_da_api(url) if url else None
 
     @asynccontextmanager
     async def ciclo(_app: FastAPI) -> AsyncIterator[None]:
-        if arquivo and arquivo.carregar():
+        if armazem and armazem.carregar() and settings.carregar_exemplos:
             completar_exemplos()
-        job = asyncio.create_task(conferir_prazos(arquivo))
+        job = asyncio.create_task(conferir_prazos(armazem))
         yield
         job.cancel()
         with suppress(asyncio.CancelledError):
@@ -95,7 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="Hardo BPM", version="0.1.0", lifespan=ciclo)
 
-    if arquivo:
+    if armazem:
 
         @app.middleware("http")
         async def _guardar(
@@ -106,9 +139,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # depois de toda alteração (e de entrar/sair, pelo log), fora do laço de eventos
                 # para não travar as outras requisições; uma falha aqui não vira erro na tela
                 try:
-                    await run_in_threadpool(arquivo.salvar)
+                    await run_in_threadpool(armazem.salvar)
                 except Exception:
-                    _log.exception("não deu para guardar o arquivo do protótipo")
+                    _log.exception("não deu para gravar no banco")
             return resposta
 
     app.state.oauth = criar_oauth(settings)
@@ -118,12 +151,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session_cookie="bpm_sessao",
         max_age=settings.session_max_age_horas * 3600,
         same_site="lax",
-        https_only=settings.ambiente != Ambiente.DESENVOLVIMENTO,
+        https_only=settings.cookie_so_https,
     )
-
-    @app.exception_handler(BancoNaoConfigurado)
-    def _banco_nao_configurado(_req: Request, erro: BancoNaoConfigurado) -> JSONResponse:
-        return JSONResponse({"detail": str(erro)}, status_code=503)
 
     @app.get("/health", tags=["operação"])
     def health() -> dict[str, str]:
@@ -135,6 +164,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin.router)
     app.include_router(construtor.router)
     app.include_router(suporte.router)
+    app.include_router(fontes.router)
+
+    telas = Path(settings.pasta_telas)
+    if (telas / "index.html").exists():  # instalação: a API também serve as telas compiladas
+        app.mount("/", Telas(directory=telas, html=True), name="telas")
     return app
 
 

@@ -8,7 +8,7 @@
 
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green)](LICENSE)
 ![Código aberto](https://img.shields.io/badge/c%C3%B3digo-aberto-FF5A1F)
-![Fase](https://img.shields.io/badge/fase-prot%C3%B3tipo-121417)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.0-121417)
 
 </div>
 
@@ -87,9 +87,9 @@ O projeto já vem com três processos prontos, usando pessoas e dados **fictíci
 
 **Se você usa o Git:** clique em **Code**, copie o endereço e rode `git clone` seguido do endereço copiado.
 
-## Como abrir no seu computador
+## Experimentar no seu computador
 
-O Hardo BPM tem duas partes que precisam estar ligadas ao mesmo tempo: o **sistema** (que guarda e processa os pedidos) e as **telas** (o que você vê no navegador).
+Para conhecer o sistema com os exemplos. O Hardo BPM tem duas partes que precisam estar ligadas ao mesmo tempo: o **sistema** (que guarda e processa os pedidos) e as **telas** (o que você vê no navegador).
 
 **1. Instale os programas necessários** (só na primeira vez):
 
@@ -118,9 +118,9 @@ Na primeira vez, esses comandos baixam o que o projeto precisa e podem levar alg
 
 **5. Abra no navegador:** **http://localhost:5173**
 
-## Como entrar
+### Como entrar na demonstração
 
-Nesta versão de demonstração não há senha: basta digitar um dos nomes abaixo para entrar no papel de cada pessoa.
+Na demonstração não há senha: basta digitar um dos nomes abaixo para entrar no papel de cada pessoa.
 
 | Nome | Quem é | O que vale testar |
 | --- | --- | --- |
@@ -129,6 +129,61 @@ Nesta versão de demonstração não há senha: basta digitar um dos nomes abaix
 | `admin` | Administrador | Desenhar processos, cadastrar pessoas e ver todos os pedidos |
 
 Dica: abra um pedido como `ana.ribeiro`, saia, entre como `bruno.costa` e aprove. Depois volte como `ana.ribeiro` para ver o pedido concluído.
+
+## Usar na sua empresa
+
+Para usar de verdade, o sistema roda num servidor da empresa (Windows ou Linux), começa vazio, sem os exemplos, e guarda tudo num banco de dados.
+
+**1. Baixe o projeto e instale os programas** do passo anterior no servidor.
+
+**2. Prepare as telas** (uma vez, e de novo a cada atualização):
+
+```bash
+cd frontend
+npm install
+npm run build
+```
+
+**3. Configure o sistema:** dentro da pasta `backend`, copie o arquivo `.env.example` com o nome `.env` e preencha. O mínimo é:
+
+- `BPM_AMBIENTE=prod`;
+- `BPM_SESSION_SECRET` com um texto secreto longo (o próprio arquivo ensina a gerar um);
+- `BPM_DATABASE_URL`, que diz onde guardar os dados:
+
+| Banco | Quando usar | Exemplo |
+| --- | --- | --- |
+| **SQLite** (padrão) | Empresas pequenas: um arquivo, sem instalar nada | `sqlite:///dados/hardo.db` |
+| **PostgreSQL** | Empresas que já têm ou preferem Postgres | `postgresql+psycopg://usuario:senha@servidor/banco` |
+| **SQL Server** | Empresas que já usam SQL Server | `mssql+pyodbc://usuario:senha@servidor/banco?driver=ODBC+Driver+18+for+SQL+Server` |
+
+O sistema cria sozinho a tabela de que precisa. Lembre de incluir o banco no backup da empresa.
+
+**4. Ligue o sistema:**
+
+```bash
+cd backend
+uv sync
+uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+As telas e o sistema ficam juntos em **http://servidor:8000**. Na internet ou na rede da empresa, coloque um endereço com **HTTPS** na frente (IIS, nginx, Caddy ou o que a TI já usa). Rode **um** processo do sistema por banco.
+
+**5. Crie o primeiro administrador:** no primeiro acesso, a tela pede o nome, o e-mail e a senha de quem vai administrar. Depois, em **Administração › Usuários**, cadastre as pessoas com uma senha provisória, que cada uma troca no primeiro acesso.
+
+### Opcional: login da empresa
+
+Se a empresa usa Google Workspace, Microsoft 365 (Entra ID), Okta, Keycloak ou outro login com **OIDC**, preencha `BPM_OIDC_ISSUER`, `BPM_OIDC_CLIENT_ID` e `BPM_OIDC_CLIENT_SECRET`. A tela de login ganha o botão "Entrar com a conta da empresa". Quem estiver no grupo `BPM_GRUPO_DEV` entra como administrador.
+
+### Opcional: ligar aos sistemas da empresa
+
+Em **Administração › Fontes de dados**, o administrador escolhe o que os processos podem usar para preencher listas do formulário, buscar dados e fazer etapas automáticas:
+
+- **APIs (HTTP):** qualquer sistema com uma API (ERP, RH, CRM). Basta cadastrar o endereço, os parâmetros e o que a resposta traz.
+- **SQL Server:** procedures, views, tabelas e funções do banco da empresa. Preencha `BPM_INTEGRACAO_SQL` com a conexão e libere na tela só o que os processos podem usar. O Hardo BPM nunca altera procedures nem tabelas da empresa.
+
+### Opcional: e-mails
+
+Preencha as variáveis `BPM_SMTP_*` com o servidor de e-mail da empresa para que as pessoas recebam os avisos de tarefa nova, aprovação, reprovação e conclusão.
 
 ## Perguntas frequentes
 
@@ -139,10 +194,10 @@ Sim. O Hardo BPM é de código aberto, sob a licença MIT: você pode usar, copi
 Não. Os processos e formulários são montados na própria tela, arrastando e preenchendo campos.
 
 **Meus dados ficam guardados onde?**
-Nesta versão de demonstração, tudo fica só no seu computador, num arquivo dentro da pasta do projeto. Para começar do zero, apague o arquivo `backend/dados/prototipo.pkl`.
+No banco que você escolher (veja "Usar na sua empresa"). Na demonstração, num arquivo dentro da pasta do projeto: para começar do zero, apague a pasta `backend/dados`.
 
 **Já dá para usar de verdade na minha empresa?**
-Ainda não: esta é uma versão de **protótipo**, feita para conhecer e testar o sistema. A versão para uso real, com banco de dados e login da empresa, está em construção.
+Sim. Siga o passo a passo de "Usar na sua empresa": o sistema começa vazio, guarda tudo num banco de dados e tem login com senha ou com a conta da empresa.
 
 **Funciona no celular?**
 Sim. As telas se ajustam ao tamanho da tela.

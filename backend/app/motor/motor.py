@@ -117,6 +117,20 @@ class Instancia:
     def tarefa_aberta(self) -> Tarefa | None:
         return next((t for t in self.tarefas if t.status == "aberta"), None)
 
+    def _impressao(self) -> tuple[Any, ...]:
+        """Muda sempre que o pedido muda (o motor registra um evento ou sobe a versão da
+        tarefa a cada ação): quem guarda os pedidos só regrava o que mudou."""
+        tarefas = tuple((t.id, t.versao, t.status, t.pegada_por) for t in self.tarefas)
+        return (
+            self.status,
+            self.etapa_atual,
+            len(self.eventos),
+            len(self.execucoes),
+            len(self.caminho),
+            self.teste,
+            tarefas,
+        )
+
 
 class DecisaoInvalida(Exception):
     """Mensagem pronta para a tela."""

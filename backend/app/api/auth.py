@@ -1,4 +1,5 @@
-"""Login pelo Okta (OIDC) e, só em desenvolvimento, login simulado."""
+"""Login: e-mail e senha do próprio sistema, login corporativo (OIDC) e, só em desenvolvimento,
+o login simulado. Numa instalação nova, a tela cria o primeiro admin."""
 
 from typing import Any
 
@@ -8,24 +9,39 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from app.api.deps import (
+    CHAVE_SESSAO,
     RepoUsuariosDep,
     SettingsDep,
     UsuarioDep,
     UsuarioLogado,
+    _ip,
+    abrir_sessao,
     ambiente_exibido,
+    get_log_acessos,
     iniciar_sessao,
     registrar_saida,
+    usuario_da_sessao,
 )
 from app.config import Ambiente
-from app.infra.okta import perfil_do_token
-from app.infra.usuarios import PerfilExterno
+from app.infra.acessos import Acesso, Resultado
+from app.infra.oidc import PROVEDOR, perfil_do_token
+from app.infra.senhas import SenhaFraca, Tentativas, confere, conferir_forca, gerar_resumo
+from app.infra.usuarios import PerfilExterno, RegraUsuarioViolada
 
 router = APIRouter(tags=["autenticação"])
 
+ORIGEM_SENHA = "Senha"
+ORIGEM_OIDC = "Login corporativo"
+_tentativas = Tentativas()
+
 
 class ConfigLogin(BaseModel):
-    okta: bool
+    senha: bool  # login com e-mail e senha
+    oidc: bool  # login corporativo configurado
+    oidc_nome: str = ""  # texto do botão
     dev_login: bool
+    # instalação nova, sem nenhum admin: a tela pede para criar o primeiro
+    precisa_instalar: bool = False
     # dev, hml ou prod como a tela deve mostrar: a faixa aparece fora de produção
     ambiente: str = "prod"
     # só em desenvolvimento: o admin pode ver o sistema como em produção (sem a faixa)
@@ -33,39 +49,144 @@ class ConfigLogin(BaseModel):
 
 
 @router.get("/auth/config")
-def config_login(request: Request, settings: SettingsDep) -> ConfigLogin:
+def config_login(request: Request, settings: SettingsDep, repo: RepoUsuariosDep) -> ConfigLogin:
     return ConfigLogin(
-        okta=settings.okta_configurado,
+        senha=settings.login_senha,
+        oidc=settings.oidc_configurado,
+        oidc_nome=settings.oidc_nome if settings.oidc_configurado else "",
         dev_login=settings.dev_login_ativo,
+        precisa_instalar=settings.login_senha
+        and not settings.dev_login_ativo
+        and not repo.tem_admin(settings.grupo_dev),
         ambiente=ambiente_exibido(request, settings),
         pode_trocar_modo=settings.ambiente == Ambiente.DESENVOLVIMENTO,
     )
 
 
+# ---------- e-mail e senha ----------
+
+
+class Credenciais(BaseModel):
+    usuario: str = Field(min_length=1, max_length=320)  # login ou e-mail
+    senha: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/auth/login")
+def login_senha(
+    dados: Credenciais, request: Request, repo: RepoUsuariosDep, settings: SettingsDep
+) -> UsuarioLogado:
+    if not settings.login_senha:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    quem = dados.usuario.strip().lower()
+    espera = _tentativas.travado(quem)
+    if espera:
+        minutos = (espera + 59) // 60
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"Muitas tentativas erradas. Tente de novo em {minutos} min.",
+        )
+    registro = repo.por_credencial(quem)
+    if registro is None or not confere(dados.senha, registro.senha_hash):
+        _tentativas.errou(quem)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Usuário ou senha incorretos.")
+    if not registro.ativo:
+        get_log_acessos().registrar(
+            Acesso(registro.login, registro.nome, Resultado.BARRADO, ORIGEM_SENHA, _ip(request))
+        )
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Seu acesso foi removido. Fale com um admin do sistema."
+        )
+    _tentativas.acertou(quem)
+    return abrir_sessao(request, registro, settings, ORIGEM_SENHA)
+
+
+class Instalacao(BaseModel):
+    nome: str = Field(min_length=1, max_length=200)
+    email: str = Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$")
+    senha: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/auth/instalacao", status_code=status.HTTP_201_CREATED)
+def instalar(
+    dados: Instalacao, request: Request, repo: RepoUsuariosDep, settings: SettingsDep
+) -> UsuarioLogado:
+    """Instalação nova: cria o primeiro admin e já entra com ele."""
+    if not settings.login_senha or settings.dev_login_ativo or repo.tem_admin(settings.grupo_dev):
+        raise HTTPException(status.HTTP_409_CONFLICT, "O sistema já foi instalado.")
+    try:
+        conferir_forca(dados.senha)
+        registro = repo.criar_primeiro_admin(dados.nome, dados.email, gerar_resumo(dados.senha))
+    except (SenhaFraca, RegraUsuarioViolada) as erro:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(erro)) from erro
+    return abrir_sessao(request, registro, settings, ORIGEM_SENHA)
+
+
+class TrocaSenha(BaseModel):
+    atual: str = Field(min_length=1, max_length=200)
+    nova: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/auth/senha")
+def trocar_senha(
+    dados: TrocaSenha,
+    request: Request,
+    usuario: UsuarioDep,
+    repo: RepoUsuariosDep,
+    settings: SettingsDep,
+) -> UsuarioLogado:
+    registro = repo.obter(usuario.id)
+    if registro is None or registro.senha_hash is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Sua conta entra pelo login da empresa, sem senha daqui."
+        )
+    if not confere(dados.atual, registro.senha_hash):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A senha atual não confere.")
+    if dados.nova == dados.atual:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "A nova senha precisa ser diferente da atual."
+        )
+    try:
+        conferir_forca(dados.nova)
+    except SenhaFraca as erro:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(erro)) from erro
+    registro = repo.definir_senha(usuario.id, gerar_resumo(dados.nova), False, usuario.login)
+    novo = usuario_da_sessao(registro, settings)
+    request.session[CHAVE_SESSAO] = novo.model_dump()
+    return novo
+
+
+# ---------- login corporativo (OIDC) ----------
+
+
 @router.get("/auth/login")
-async def login(request: Request, settings: SettingsDep) -> Any:
-    if not settings.okta_configurado:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Okta não configurado")
+async def login_oidc(request: Request, settings: SettingsDep) -> Any:
+    if not settings.oidc_configurado:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Login corporativo não configurado"
+        )
     destino = str(request.url_for("callback"))
-    return await request.app.state.oauth.okta.authorize_redirect(request, destino)
+    return await getattr(request.app.state.oauth, PROVEDOR).authorize_redirect(request, destino)
 
 
 @router.get("/auth/callback", name="callback")
 async def callback(request: Request, repo: RepoUsuariosDep, settings: SettingsDep) -> Any:
     try:
-        token = await request.app.state.oauth.okta.authorize_access_token(request)
+        token = await getattr(request.app.state.oauth, PROVEDOR).authorize_access_token(request)
     except OAuthError as erro:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, f"Login recusado: {erro.error}") from erro
     claims = dict(token.get("userinfo") or {})
-    iniciar_sessao(request, perfil_do_token(claims), repo, settings)
+    iniciar_sessao(request, perfil_do_token(claims), repo, settings, ORIGEM_OIDC)
     return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.post("/auth/logout")
-def logout(request: Request, settings: SettingsDep) -> dict[str, bool]:
-    registrar_saida(request, "Okta" if settings.okta_configurado else "Login de desenvolvimento")
+def logout(request: Request) -> dict[str, bool]:
+    registrar_saida(request)
     request.session.clear()
     return {"ok": True}
+
+
+# ---------- login simulado (só em desenvolvimento) ----------
 
 
 class DevLogin(BaseModel):

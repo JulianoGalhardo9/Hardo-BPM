@@ -21,17 +21,18 @@ Este documento é o guia de construção do novo BPM: um motor genérico onde a 
 
 Se existir o arquivo `SEGUIMENTO.md` na raiz do projeto, **leia-o antes de tudo**. São notas locais de quem mantém a instalação (o ponto em que paramos e a lista do que falta, com prioridade); ficam fora do git, porque podem citar sistemas internos de quem usa o Hardo BPM. Atualize-o ao fim de cada sessão.
 
-## 🧪 Fase atual: PROTÓTIPO (sem banco)
+## 🚀 Fase atual: versão 1.0, código aberto (10/12/2026)
 
-O projeto hoje é um **protótipo para apresentar à chefia**. Se for aprovado, segue para o MVP descrito abaixo.
+O Hardo BPM deixou de ser protótipo: qualquer empresa instala, começa vazia e usa (guia no README, "Usar na sua empresa"). Decisões do mantenedor em 09/12/2026: SQLite, PostgreSQL ou SQL Server; login com senha e login corporativo opcional; instalação manual; integrações por procedure e por HTTP.
 
-- **Sem conexão com nenhum banco**, nem de desenvolvimento nem de produção. Não pedir dados de conexão e não conectar.
-- **Dados em memória ou de exemplo:** usuários, processos, pedidos e tarefas ficam na memória da API ou em arquivos de exemplo dentro do repositório.
-  - **Guardados num arquivo local (07/12/2026):** depois de cada alteração, a API grava a memória em `backend/dados/prototipo.pkl` (fora do git, porque tem nomes de pessoas) e a lê de novo ao subir. Assim reiniciar a API não perde nada. Só em `dev` e sem banco; a variável `BPM_ARQUIVO_DADOS` troca o caminho (vazia, desliga). Apagar o arquivo volta aos dados de exemplo. Código em `backend/app/infra/persistencia.py`; cada repositório em memória diz o que guardar em `_PERSISTIR`. Os testes nunca usam o arquivo. No MVP isso sai: os dados vão para o schema `bpm`.
-- **Procedures simuladas:** listas e automações devolvem dados de exemplo. Os nomes e parâmetros podem imitar os reais, mas nenhuma chamada sai da máquina.
-- **Okta adiado:** só o login de desenvolvimento.
-- **O que importa é a demonstração:** telas completas, fluxo navegável de ponta a ponta e visual da marca. O código continua organizado como no MVP (motor isolado, interfaces injetadas), para que trocar a memória pelo banco depois seja só uma nova implementação dos repositórios.
-- As migrações Alembic do schema `bpm` continuam no repositório, mas não são executadas no protótipo.
+- **O Claude nunca conecta em banco nenhum** (nem de desenvolvimento nem de produção) e nunca pede dados de conexão. A integração com o SQL Server é escrita e testada com conexões falsas (`tests/test_fontes.py`).
+- **Banco do sistema (`infra/armazem.py`):** os repositórios continuam trabalhando na memória; depois de cada alteração (middleware em `main.py`, fora do laço de eventos) o armazém grava no banco só o que mudou, numa tabela única `bpm_registro` (uma linha por item: um pedido, um usuário, um processo), em JSON (`infra/codec.py`, sem pickle; só reconstrói classes `app.`). Ao subir, lê tudo de volta. `BPM_DATABASE_URL` (padrão `sqlite:///dados/hardo.db`; vazia = só memória, como nos testes). Cada repositório diz o que guardar em `_PERSISTIR`; itens com `_impressao()` (pedido, anexo, e-mail) só são convertidos de novo quando mudam; itens de lista têm uma sequência estável. A tabela é criada sozinha; não há Alembic. **Limite:** um processo da API por banco.
+- **Exemplos opcionais:** `BPM_EXEMPLOS` (padrão: só em `dev`). Sem exemplos, a instalação começa vazia e a tela de login cria o primeiro admin (`POST /auth/instalacao`, só enquanto não há admin).
+- **Login (`api/auth.py`):** e-mail e senha do sistema (`BPM_LOGIN_SENHA`, padrão ligado; resumo scrypt em `infra/senhas.py`; 5 erros seguidos travam o login por 15 min); login corporativo OIDC genérico (`BPM_OIDC_*`; as `BPM_OKTA_*` antigas continuam valendo); login simulado só em `dev`. O admin define uma **senha provisória** (cadastro ou "esqueci a senha"); com ela, a API só deixa ver `/api/me` e trocar a senha (`POST /auth/senha`) até a pessoa escolher a sua. Fora de `dev`, o cookie só vai por HTTPS (`BPM_COOKIE_SEGURO=false` desliga, só para rede interna).
+- **Fontes de dados (`catalogo/`, `api/fontes.py`, tela `pages/Fontes.tsx`):** o catálogo junta os exemplos simulados, os objetos do SQL Server liberados pelo admin (`catalogo/sql.py`: lê `sys.objects`/`sys.parameters`/`sys.columns`, só `EXEC` e `SELECT` com nomes conferidos e parâmetros; `BPM_INTEGRACAO_SQL`) e chamadas HTTP cadastradas (`catalogo/http.py`: JSON, cabeçalhos mascarados na tela, `Idempotency-Key` com a chave de execução). Ação não é testada pela tela (grava dados); fonte em uso não é desligada nem apagada.
+- **A API serve as telas** compiladas (`BPM_PASTA_TELAS`, padrão `../frontend/dist`): na instalação, um processo só.
+- A "Fila de atenção" saiu (a tela Protocolos tem o filtro "Precisam de atenção").
+- Ainda não há fila com retentativa para as automações (rodam na hora) nem worker separado; os prazos são conferidos por um job dentro da API.
 
 ## Visão e princípios
 
@@ -73,7 +74,7 @@ O navegador só fala com a API. Dentro dela, o construtor grava definições, o 
 | Peça | Escolha | Por quê |
 | --- | --- | --- |
 | API | Python 3.12 + FastAPI | Rápido de desenvolver, validação com Pydantic e documentação da API gerada sozinha |
-| Acesso ao schema bpm | SQLAlchemy 2 + Alembic | Migrações do banco versionadas junto com o código |
+| Banco do sistema | SQLAlchemy 2 (SQLite, PostgreSQL ou SQL Server) | Tabela única criada sozinha; ver "Fase atual" |
 | Chamada de procedures | pyodbc + ODBC Driver 18 for SQL Server | Execução de procedures com parâmetros tipados, sem SQL montado em texto |
 | Jobs e retentativas | Worker Python separado (APScheduler), com a fila numa tabela do schema bpm | Sem infraestrutura nova; Celery com Redis só se o volume exigir |
 | Frontend | React + TypeScript + Vite | Construtor e formulários dinâmicos com pré-visualização ao vivo |
@@ -172,7 +173,6 @@ bpm/
       catalogo/     # leitura de parâmetros e execução de procedures
       infra/        # SQLAlchemy, pyodbc, Okta, e-mail, arquivos
       worker/       # jobs: automações, prazos e lembretes
-    migrations/     # Alembic
     tests/
   frontend/         # React + TypeScript + Vite
   CLAUDE.md         # esta especificação (fonte única)
@@ -266,6 +266,7 @@ A construção vai em sete fases, cada uma pedida ao Claude Code como uma tarefa
      - Ninguém remove o próprio acesso, e o último admin não pode ser removido.
      - A permissão vale a partir do próximo login; remover o acesso (ou apagar o usuário) derruba na hora a sessão aberta, porque cada chamada da API confere se a pessoa continua ativa (`RepositorioUsuarios.ativo`).
 2. **Catálogo de procedures.** Leitura de `sys.procedures`/`sys.parameters`, tela de habilitar procedures, execução segura com log em `ExecucaoAutomacao`.
+   - Status: ✅ (10/12/2026) Administração › Fontes de dados, com SQL Server e HTTP (ver "Fase atual"); testado com conexões falsas.
    - Pronto quando: a TI habilita uma procedure real e executa um teste pela tela.
 3. **Construtor de formulário.** Tipos de campo, condições, listas por procedure, preenchimento automático e pré-visualização ao vivo.
    - Pronto quando: um formulário criado na tela abre na pré-visualização igual ao que o usuário verá.
@@ -287,7 +288,7 @@ Já decidido: login pelo Okta (AD), a configurar com a infraestrutura; SQL Serve
   - **Dados do negócio (já existem, não mexer):** as tabelas de cada processo e as procedures em `dbo`. Só são lidas ou gravadas pelas procedures do catálogo.
   - **Controle do fluxo (novas, no schema `bpm`):** `Usuario`, `Processo`, `ProcessoVersao`, `ProcedureCatalogo`, `Instancia`, `Tarefa`, `ExecucaoAutomacao`, `Evento`, `Comentario` e `Anexo`. Cada uma é criada na fase que a usa.
   - **Separadas da plataforma anterior:** nada é compartilhado com as tabelas de controle dela (incluindo usuários), porque ela segue rodando os processos que ainda não migraram.
-- **Administração só para desenvolvedores (01/12/2026).** As telas da TI (Construtor, Fontes de dados, Fila de atenção) ficam no painel `/admin`, acessível apenas ao grupo do AD configurado em `BPM_GRUPO_DEV` (padrão `BPM-DEV`). A API bloqueia com 403 tudo em `/api/admin/*`. O DEV tem duas telas iniciais, **Processos** (`/`) e **Administração** (`/admin`, que abre em **Protocolos** desde 08/12/2026; a tela Painel saiu em 04/12/2026), trocadas por um seletor no topo do menu, que quem não é DEV não vê. O botão "Buscar…" saiu do menu lateral; a busca rápida continua no Ctrl+K. **Engrenagem (08/12/2026):** no pé do menu, no lugar do nome e das iniciais, a engrenagem "Configurações" abre só "Produção" (ou "Homologação/Admin"; só admin, só em `dev`) e "Sair"; o nome da pessoa aparece embaixo de "Configurações".
+- **Administração só para desenvolvedores (01/12/2026).** As telas da TI (Construtor, Fontes de dados) ficam no painel `/admin`, acessível apenas ao grupo do AD configurado em `BPM_GRUPO_DEV` (padrão `BPM-DEV`). A API bloqueia com 403 tudo em `/api/admin/*`. O DEV tem duas telas iniciais, **Processos** (`/`) e **Administração** (`/admin`, que abre em **Protocolos** desde 08/12/2026; a tela Painel saiu em 04/12/2026), trocadas por um seletor no topo do menu, que quem não é DEV não vê. O botão "Buscar…" saiu do menu lateral; a busca rápida continua no Ctrl+K. **Engrenagem (08/12/2026):** no pé do menu, no lugar do nome e das iniciais, a engrenagem "Configurações" abre só "Produção" (ou "Homologação/Admin"; só admin, só em `dev`) e "Sair"; o nome da pessoa aparece embaixo de "Configurações".
 - **Acesso de usuário (02/12/2026; chamado de "Acesso" desde 03/12, antes "Função").** No código, `perfil`. **Desde 04/12/2026 há só dois acessos: usuário comum e admin** (o "gerente de loja" saiu; registros antigos com `gerente` aparecem como usuário comum).
   - Os admins definem o acesso na tela Usuários. Admin pelo grupo do AD aparece como "Admin *AD" e só é tirado pelo AD.
   - **Subfunção (04/12/2026) = as lojas a que a pessoa tem acesso**, para qualquer usuário (antes só o gerente tinha lojas). São **marcas inteiras** (ex.: Alfa, Beta, Gama nos dados de exemplo: todas as lojas da marca, inclusive as que abrirem depois) e **lojas avulsas**. Pode ficar vazia.
@@ -433,8 +434,8 @@ Já decidido: login pelo Okta (AD), a configurar com a infraestrutura; SQL Serve
 
 ## Como rodar em desenvolvimento
 
-- **Backend** (`backend/`): `uv sync`, copiar `.env.example` para `.env` e preencher, `uv run alembic upgrade head`, `uv run uvicorn app.main:app --reload --port 8000`.
+- **Backend** (`backend/`): `uv sync`, copiar `.env.example` para `.env` (em dev, `BPM_AMBIENTE=dev`) e `uv run uvicorn app.main:app --reload --port 8000`. Os dados de dev ficam em `backend/dados/hardo.db` (fora do git); apagar a pasta volta aos exemplos.
 - **Frontend** (`frontend/`): `npm install` e `npm run dev` (porta 5173, com proxy de `/api`, `/auth` e `/health` para a API).
 - **Verificações** (as mesmas da CI): `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy app tests`, `uv run pytest` e `npm run build`.
-- Com `BPM_AMBIENTE=dev`, a tela de login mostra um login simulado (só o login; o nome é deduzido dele), que fica desligado em homologação e produção. Os logins em `BPM_DEV_LOGIN_ADMINS` (padrão `admin`) entram como DEV. Fora de `dev`, a API não sobe sem Okta e `BPM_SESSION_SECRET`.
-- Cada fase cria as suas tabelas em `app/infra/modelos.py` e numa migração Alembic nova. Os textos são `NVARCHAR` e as datas `DATETIME2` em UTC.
+- Com `BPM_AMBIENTE=dev`, a tela de login mostra um login simulado (só o login; o nome é deduzido dele), que fica desligado em homologação e produção. Os logins em `BPM_DEV_LOGIN_ADMINS` (padrão `admin`) entram como DEV. Fora de `dev`, a API não sobe sem `BPM_SESSION_SECRET` e sem algum login (senha ou OIDC).
+- Dado novo a guardar: um atributo no `_PERSISTIR` do repositório (o armazém cuida do resto). Campo novo numa dataclass guardada precisa de valor padrão (registros antigos não o têm).

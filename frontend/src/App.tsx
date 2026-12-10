@@ -3,13 +3,13 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { api, NaoAutenticado, type Usuario } from "./api";
 import Layout from "./components/Layout";
 import { Avisos } from "./components/ui/avisos";
-import EmConstrucao from "./pages/EmConstrucao";
 import Acompanhar from "./pages/Acompanhar";
 import Preencher, { limparRascunhos } from "./pages/Preencher";
 import Processos from "./pages/Processos";
 import Login from "./pages/Login";
 import MinhasTarefas from "./pages/MinhasTarefas";
 import PedidoDetalhe from "./pages/PedidoDetalhe";
+import TrocarSenha from "./pages/TrocarSenha";
 
 // Administração só é baixada por quem a abre (leva o bpmn-js, que é grande)
 const ConstrutorEditor = lazy(() => import("./pages/ConstrutorEditor"));
@@ -19,6 +19,7 @@ const LogAcessos = lazy(() => import("./pages/LogAcessos"));
 const Protocolos = lazy(() => import("./pages/Protocolos"));
 const ProtocoloSuporte = lazy(() => import("./pages/ProtocoloSuporte"));
 const Usuarios = lazy(() => import("./pages/Usuarios"));
+const Fontes = lazy(() => import("./pages/Fontes"));
 
 export default function App() {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
@@ -50,6 +51,15 @@ export default function App() {
 
   if (carregando) return null;
   if (!usuario) return <Login erroInicial={erro} aoEntrar={setUsuario} />;
+  // senha provisória (definida por um admin): troca antes de usar o sistema
+  if (usuario.trocar_senha) {
+    return (
+      <>
+        <Avisos />
+        <TrocarSenha usuario={usuario} obrigatoria aoTrocar={setUsuario} aoSair={() => void sair()} />
+      </>
+    );
+  }
 
   return (
     <>
@@ -63,6 +73,7 @@ export default function App() {
         <Route path="tarefas/:protocolo" element={<PedidoDetalhe modo="tarefa" />} />
         <Route path="acompanhar" element={<Acompanhar />} />
         <Route path="pedidos/:protocolo" element={<PedidoDetalhe />} />
+        <Route path="conta/senha" element={<TrocarSenha usuario={usuario} aoTrocar={setUsuario} />} />
         {usuario.eh_dev && (
           <>
             <Route path="admin" element={<Navigate to="/admin/protocolos" replace />} />
@@ -73,14 +84,7 @@ export default function App() {
             <Route path="admin/protocolos/:protocolo" element={<ProtocoloSuporte />} />
             <Route path="admin/construtor" element={<ConstrutorLista />} />
             <Route path="admin/construtor/:codigo" element={<ConstrutorEditor />} />
-            <Route
-              path="admin/catalogo"
-              element={<EmConstrucao titulo="Fontes de dados" fase={2} />}
-            />
-            <Route
-              path="admin/atencao"
-              element={<EmConstrucao titulo="Fila de atenção" fase={5} />}
-            />
+            <Route path="admin/catalogo" element={<Fontes />} />
           </>
         )}
         <Route path="*" element={<Navigate to="/" replace />} />

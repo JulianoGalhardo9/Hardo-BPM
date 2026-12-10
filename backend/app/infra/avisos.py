@@ -27,7 +27,7 @@ class Aviso:
 
 
 class AvisosMemoria:
-    _PERSISTIR = ("_avisos",)  # o que vai para o arquivo do protótipo
+    _PERSISTIR = ("_avisos",)  # o que vai para o banco
 
     def __init__(self) -> None:
         self._avisos: list[Aviso] = []

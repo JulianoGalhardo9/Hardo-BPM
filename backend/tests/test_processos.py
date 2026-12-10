@@ -204,10 +204,12 @@ def test_comentario_entra_na_linha_do_tempo(c: TestClient) -> None:
 
 
 def test_enviar_fin01_exporta_os_dados_sem_gravar(c: TestClient) -> None:
-    from app.api.processos import EXPORTADOR
+    from app.api import processos
+    from app.exportacao.comandos import ExportadorSimulado
 
+    assert isinstance(processos.EXPORTADOR, ExportadorSimulado)  # gravação desligada
     protocolo = enviar(c, "FIN.01", FIN01_AVULSA)
-    lote = EXPORTADOR.lotes[protocolo]  # simulado: só guarda o que gravaria
+    lote = processos.EXPORTADOR.lotes[protocolo]  # simulado: só guarda o que gravaria
     assert {cmd.tabela for cmd in lote} >= {"dbo.EXP_FIN01_PEDIDO", "dbo.EXP_FIN01_FORMULARIO"}
     form = next(cmd for cmd in lote if cmd.tabela == "dbo.EXP_FIN01_FORMULARIO")
     assert ("Filial", "101") in {(col.nome, col.valor) for col in form.colunas}

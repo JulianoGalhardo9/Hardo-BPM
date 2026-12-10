@@ -8,11 +8,6 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Protocol
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from app.infra.modelos import Grupo, Usuario
-
 
 def agora() -> datetime:
     return datetime.now(UTC)
@@ -47,6 +42,9 @@ class RegistroUsuario:
     cadastrado_por: str | None = None  # None = entrou sozinho pelo login
     ultimo_login_em: datetime | None = None
     ativo: bool = True  # False = acesso removido na tela Usuários
+    # login com senha: só o resumo (ver senhas.py); None = entra só pelo login corporativo
+    senha_hash: str | None = None
+    trocar_senha: bool = False  # senha provisória (definida por um admin): troca no 1º acesso
 
     def eh_admin(self, grupo_dev: str) -> bool:
         return self.ativo and (self.perfil == Perfil.ADMIN or grupo_dev in self.grupos)
@@ -60,7 +58,8 @@ class EventoUsuario:
     em: datetime
     por: str
     alvo: str
-    acao: str  # "cadastrou", "mudou_perfil", "mudou_subfuncao", "removeu" ou "apagou"
+    # "cadastrou", "mudou_perfil", "mudou_subfuncao", "removeu", "apagou" ou "definiu_senha"
+    acao: str
     perfil: str
     marcas: tuple[str, ...] = ()
     lojas: tuple[str, ...] = ()
@@ -113,6 +112,22 @@ class RepositorioUsuarios(Protocol):
         """A pessoa ainda pode usar o sistema (conferido a cada chamada, não só no login)."""
         ...
 
+    def por_credencial(self, identificador: str) -> RegistroUsuario | None:
+        """Quem tem esse login ou e-mail (para o login com senha)."""
+        ...
+
+    def obter(self, usuario_id: int) -> RegistroUsuario | None: ...
+
+    def definir_senha(
+        self, usuario_id: int, senha_hash: str, provisoria: bool, por: str
+    ) -> RegistroUsuario: ...
+
+    def tem_admin(self, grupo_dev: str) -> bool: ...
+
+    def criar_primeiro_admin(self, nome: str, email: str, senha_hash: str) -> RegistroUsuario:
+        """Instalação nova: o primeiro admin, com senha (só enquanto não há nenhum admin)."""
+        ...
+
 
 def _conferir_perfil(perfil: str) -> None:
     if perfil not in set(Perfil):
@@ -124,9 +139,9 @@ def _ordenar(itens: tuple[str, ...]) -> tuple[str, ...]:
 
 
 class RepositorioUsuariosMemoria:
-    """Protótipo: usuários na memória da API (somem quando ela reinicia)."""
+    """Usuários na memória da API (gravados no banco pelo armazém, ver `armazem.py`)."""
 
-    _PERSISTIR = ("_usuarios", "_eventos")  # o que vai para o arquivo do protótipo
+    _PERSISTIR = ("_usuarios", "_eventos")  # o que vai para o banco
 
     def __init__(self, iniciais: list[RegistroUsuario] | None = None) -> None:
         self._usuarios: dict[int, RegistroUsuario] = {}
@@ -140,6 +155,45 @@ class RepositorioUsuariosMemoria:
     def ativo(self, usuario_id: int) -> bool:
         r = self._usuarios.get(usuario_id)
         return r is not None and r.ativo
+
+    def obter(self, usuario_id: int) -> RegistroUsuario | None:
+        return self._usuarios.get(usuario_id)
+
+    def por_credencial(self, identificador: str) -> RegistroUsuario | None:
+        chave = identificador.strip().lower()
+        return self._buscar(chave, chave) if chave else None
+
+    def definir_senha(
+        self, usuario_id: int, senha_hash: str, provisoria: bool, por: str
+    ) -> RegistroUsuario:
+        r = self._ativo(usuario_id)
+        r.senha_hash = senha_hash
+        r.trocar_senha = provisoria
+        if por != r.login:  # um admin definiu: fica no histórico (a própria troca, não)
+            self._registrar(por, r.login, "definiu_senha", r.perfil, (), ())
+        return r
+
+    def tem_admin(self, grupo_dev: str) -> bool:
+        return any(u.eh_admin(grupo_dev) for u in self._usuarios.values())
+
+    def criar_primeiro_admin(self, nome: str, email: str, senha_hash: str) -> RegistroUsuario:
+        email = email.strip().lower()
+        if any(u.perfil == Perfil.ADMIN and u.ativo for u in self._usuarios.values()):
+            raise RegraUsuarioViolada("O sistema já tem um admin: entre com ele.")
+        if self._buscar(email, email):
+            raise RegraUsuarioViolada(f"{email} já está cadastrado.")
+        r = RegistroUsuario(
+            id=self._proximo_id(),
+            login=email,
+            nome=nome.strip() or email,
+            email=email,
+            perfil=Perfil.ADMIN,
+            senha_hash=senha_hash,
+            cadastrado_por="instalação",
+        )
+        self._usuarios[r.id] = r
+        self._registrar("instalação", email, "cadastrou", Perfil.ADMIN, (), ())
+        return r
 
     def incluir_exemplo(self, r: RegistroUsuario) -> None:
         """Pessoa de exemplo nova (ver `completar_exemplos`), com o próximo id livre."""
@@ -291,75 +345,3 @@ class RepositorioUsuariosMemoria:
         self._eventos.append(
             EventoUsuario(agora(), por, alvo, acao, perfil, marcas=marcas, lojas=lojas)
         )
-
-
-class RepositorioUsuariosSql:
-    """MVP (com banco). No protótipo só o login é implementado."""
-
-    def __init__(self, sessao: Session) -> None:
-        self._sessao = sessao
-
-    def sincronizar(self, perfil: PerfilExterno) -> RegistroUsuario:
-        s = self._sessao
-        usuario = s.scalar(select(Usuario).where(Usuario.login == perfil.login))
-        if usuario is None:
-            usuario = Usuario(login=perfil.login, nome=perfil.nome)
-            s.add(usuario)
-        usuario.nome = perfil.nome
-        usuario.email = perfil.email
-        usuario.ativo = True
-        usuario.ultimo_login_em = agora().replace(tzinfo=None)
-
-        nomes = sorted(set(perfil.grupos))
-        existentes = (
-            {g.nome: g for g in s.scalars(select(Grupo).where(Grupo.nome.in_(nomes)))}
-            if nomes
-            else {}
-        )
-        grupos = []
-        for nome in nomes:
-            grupo = existentes.get(nome)
-            if grupo is None:
-                grupo = Grupo(nome=nome)
-                s.add(grupo)
-            grupos.append(grupo)
-        usuario.grupos = grupos
-
-        s.commit()
-        return RegistroUsuario(
-            id=usuario.id,
-            login=usuario.login,
-            nome=usuario.nome,
-            email=usuario.email,
-            grupos=perfil.grupos,
-        )
-
-    def ativo(self, usuario_id: int) -> bool:
-        return bool(self._sessao.scalar(select(Usuario.ativo).where(Usuario.id == usuario_id)))
-
-    def listar(self) -> list[RegistroUsuario]:
-        raise NotImplementedError("Gestão de usuários com banco entra no MVP")
-
-    def cadastrar(
-        self, email: str, perfil: str, marcas: tuple[str, ...], lojas: tuple[str, ...], por: str
-    ) -> RegistroUsuario:
-        raise NotImplementedError("Gestão de usuários com banco entra no MVP")
-
-    def definir_perfil(
-        self, usuario_id: int, perfil: str, por: str, grupo_dev: str
-    ) -> RegistroUsuario:
-        raise NotImplementedError("Gestão de usuários com banco entra no MVP")
-
-    def definir_subfuncao(
-        self, usuario_id: int, marcas: tuple[str, ...], lojas: tuple[str, ...], por: str
-    ) -> RegistroUsuario:
-        raise NotImplementedError("Gestão de usuários com banco entra no MVP")
-
-    def remover(self, usuario_id: int, por: str, grupo_dev: str) -> RegistroUsuario:
-        raise NotImplementedError("Gestão de usuários com banco entra no MVP")
-
-    def apagar(self, usuario_id: int, por: str, grupo_dev: str) -> RegistroUsuario:
-        raise NotImplementedError("Gestão de usuários com banco entra no MVP")
-
-    def historico(self) -> list[EventoUsuario]:
-        raise NotImplementedError("Gestão de usuários com banco entra no MVP")

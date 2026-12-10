@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Copy, Mail, Pencil, Plus, Search, Store, Trash2, UserMinus, UserPlus, Users } from "lucide-react";
+import { Check, Copy, KeyRound, Mail, Pencil, Plus, Search, Store, Trash2, UserMinus, UserPlus, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api, type EventoUsuario, type Funcao, type Loja, type Perfil, type Usuario, type UsuarioAdmin } from "@/api";
 import { Confirmacao } from "@/components/Confirmacao";
@@ -136,7 +136,7 @@ export default function Usuarios({ eu }: { eu: Usuario }) {
   const [busca, setBusca] = useState("");
   const [filtro, setFiltro] = useState<Filtro>("todos");
   const [novoAberto, setNovoAberto] = useState(false);
-  const vazioNovo = { email: "", perfil: "usuario" as Perfil, funcoes: [] as string[], marcas: [] as string[], lojas: [] as string[] };
+  const vazioNovo = { email: "", nome: "", senha: "", perfil: "usuario" as Perfil, funcoes: [] as string[], marcas: [] as string[], lojas: [] as string[] };
   const [novo, setNovo] = useState(vazioNovo);
   const [editando, setEditando] = useState<Edicao | null>(null);
   const [funcaoAberta, setFuncaoAberta] = useState<{ funcao: Funcao | null } | null>(null);
@@ -147,6 +147,8 @@ export default function Usuarios({ eu }: { eu: Usuario }) {
   const [lojaNova, setLojaNova] = useState(false);
   /** Espelhar: quem recebe e de quem copia. */
   const [espelho, setEspelho] = useState<{ alvo: UsuarioAdmin; de: string } | null>(null);
+  /** Senha provisória: para quem é e a senha digitada. */
+  const [senhaDe, setSenhaDe] = useState<{ alvo: UsuarioAdmin; senha: string } | null>(null);
 
   const nomeLoja = (id: string) => lojas.find((l) => l.id === id)?.nome ?? id;
   const nomeFuncao = (id: string) => funcoes.find((f) => f.id === id)?.nome ?? id;
@@ -186,7 +188,8 @@ export default function Usuarios({ eu }: { eu: Usuario }) {
   const cadastrar = async (e: FormEvent) => {
     e.preventDefault();
     const ok = await executar(async () => {
-      const u = await api.cadastrarUsuario(novo.email.trim(), novo.perfil, novo.funcoes, novo.marcas, novo.lojas);
+      const u = await api.cadastrarUsuario(novo.email.trim(), novo.perfil, novo.funcoes, novo.marcas, novo.lojas,
+        { nome: novo.nome.trim(), senha: novo.senha });
       return `${u.login} cadastrado como ${ACESSO[u.perfil].toLowerCase()}.`;
     });
     if (ok) {
@@ -285,6 +288,7 @@ export default function Usuarios({ eu }: { eu: Usuario }) {
   const textoEvento = (h: EventoUsuario) => {
     if (h.acao === "removeu") return "removeu o acesso de";
     if (h.acao === "apagou") return "apagou o usuário";
+    if (h.acao === "definiu_senha") return "definiu uma senha provisória para";
     if (h.acao === "mudou_subfuncao") return `definiu a subfunção (${cobertura(h.marcas, h.lojas) || "nenhuma loja"}) de`;
     const cob = cobertura(h.marcas, h.lojas);
     return `${h.acao === "cadastrou" ? "cadastrou como" : "definiu como"} ${ACESSO[h.perfil].toLowerCase()}${cob ? ` (${cob})` : ""}`;
@@ -441,6 +445,14 @@ export default function Usuarios({ eu }: { eu: Usuario }) {
                             )}
                           </td>
                           <td className="px-1 py-3 text-right whitespace-nowrap">
+                            {u.trocar_senha && <Badge variant="aviso" className="mr-1">Senha provisória</Badge>}
+                            <Dica texto={u.tem_senha ? "Redefinir a senha" : "Definir uma senha"} lado="left">
+                              <Button variant="ghost" size="icon" aria-label={`Definir senha de ${u.nome}`}
+                                className="size-8 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-primary/10 hover:text-primary"
+                                onClick={() => setSenhaDe({ alvo: u, senha: "" })}>
+                                <KeyRound />
+                              </Button>
+                            </Dica>
                             <Dica texto="Espelhar outro usuário" lado="left">
                               <Button variant="ghost" size="icon" aria-label={`Espelhar outro usuário em ${u.nome}`}
                                 className="size-8 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-primary/10 hover:text-primary"
@@ -504,14 +516,56 @@ export default function Usuarios({ eu }: { eu: Usuario }) {
         )}
       </div>
 
+      {/* ---------- senha provisória ---------- */}
+      <Dialog open={senhaDe !== null} onOpenChange={(a) => !a && setSenhaDe(null)}>
+        {senhaDe && (
+          <DialogContent titulo={`Senha de ${senhaDe.alvo.nome}`}
+            descricao="Senha provisória: a pessoa entra com ela e escolhe uma senha sua no primeiro acesso.">
+            <form className="flex flex-col gap-4" onSubmit={(e) => {
+              e.preventDefault();
+              void executar(async () => {
+                await api.definirSenhaProvisoria(senhaDe.alvo.id, senhaDe.senha);
+                setSenhaDe(null);
+                return `Senha provisória definida para ${senhaDe.alvo.nome}. Passe a senha para a pessoa.`;
+              });
+            }}>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="senha-provisoria">Senha provisória</Label>
+                <Input id="senha-provisoria" required autoFocus autoComplete="off" value={senhaDe.senha}
+                  onChange={(e) => setSenhaDe({ ...senhaDe, senha: e.target.value })} />
+                <p className="text-xs text-muted-foreground">Pelo menos 8 caracteres, com letras e números.</p>
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="ghost" onClick={() => setSenhaDe(null)}>Cancelar</Button>
+                <Button type="submit" disabled={ocupado}><KeyRound /> Definir senha</Button>
+              </div>
+            </form>
+          </DialogContent>
+        )}
+      </Dialog>
+
       {/* ---------- adicionar usuário ---------- */}
       <Dialog open={novoAberto} onOpenChange={setNovoAberto}>
         <DialogContent titulo="Adicionar usuário" className="max-h-[90vh] max-w-xl overflow-y-auto">
           <form onSubmit={cadastrar} className="flex flex-col gap-5">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="novo-email">E-mail</Label>
+                <Input id="novo-email" type="email" required autoFocus placeholder="nome@empresa.com.br"
+                  value={novo.email} onChange={(e) => setNovo({ ...novo, email: e.target.value })} />
+              </div>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="novo-nome">Nome (opcional)</Label>
+                <Input id="novo-nome" maxLength={200} value={novo.nome} onChange={(e) => setNovo({ ...novo, nome: e.target.value })} />
+              </div>
+            </div>
             <div className="flex flex-col gap-2">
-              <Label htmlFor="novo-email">E-mail</Label>
-              <Input id="novo-email" type="email" required autoFocus placeholder="nome@empresa.com.br"
-                value={novo.email} onChange={(e) => setNovo({ ...novo, email: e.target.value })} />
+              <Label htmlFor="novo-senha">Senha provisória (opcional)</Label>
+              <Input id="novo-senha" type="text" autoComplete="off" value={novo.senha} aria-describedby="novo-senha-ajuda"
+                onChange={(e) => setNovo({ ...novo, senha: e.target.value })} />
+              <p id="novo-senha-ajuda" className="text-xs text-muted-foreground">
+                A pessoa entra com ela e escolhe uma senha sua no primeiro acesso. Deixe vazio se ela entra pelo login da empresa.
+              </p>
             </div>
             <div className="flex flex-col gap-2">
               <Label>Acesso</Label>

@@ -31,7 +31,7 @@ class Acesso:
 class LogAcessosMemoria:
     """Guarda os acessos mais recentes (os mais antigos saem quando passa do limite)."""
 
-    _PERSISTIR = ("_acessos",)  # o que vai para o arquivo do protótipo
+    _PERSISTIR = ("_acessos",)  # o que vai para o banco
 
     def __init__(self, limite: int = 5000) -> None:
         self._acessos: list[Acesso] = []

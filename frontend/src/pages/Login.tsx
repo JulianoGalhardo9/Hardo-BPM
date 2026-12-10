@@ -41,6 +41,9 @@ export default function Login({ erroInicial, aoEntrar }: Props) {
   const [config, setConfig] = useState<ConfigLogin | null>(null);
   const [erro, setErro] = useState<string | null>(erroInicial);
   const [login, setLogin] = useState("");
+  const [senha, setSenha] = useState("");
+  const [nome, setNome] = useState("");
+  const [confirmacao, setConfirmacao] = useState("");
   const [entrando, setEntrando] = useState(false);
   const parado = useReducedMotion();
 
@@ -76,16 +79,24 @@ export default function Login({ erroInicial, aoEntrar }: Props) {
   };
   const soltar = () => { rx.set(0); ry.set(0); };
 
-  const entrarDev = async (e: FormEvent) => {
+  const tentar = async (e: FormEvent, acao: () => Promise<Usuario>) => {
     e.preventDefault();
+    setErro(null);
     setEntrando(true);
     try {
-      aoEntrar(await api.devLogin(login));
+      aoEntrar(await acao());
     } catch (err) {
       setErro((err as Error).message);
       setEntrando(false);
     }
   };
+  const entrarDev = (e: FormEvent) => tentar(e, () => api.devLogin(login));
+  const entrarSenha = (e: FormEvent) => tentar(e, () => api.loginSenha(login, senha));
+  const instalar = (e: FormEvent) =>
+    tentar(e, async () => {
+      if (senha !== confirmacao) throw new Error("As duas senhas não são iguais.");
+      return api.instalar(nome, login, senha);
+    });
 
   // modo produção (no protótipo): o login fica como será de verdade, sem a cara de teste
   const producao = config?.ambiente === "prod";
@@ -184,8 +195,12 @@ export default function Login({ erroInicial, aoEntrar }: Props) {
               <Marca compacta className="[&>img]:size-11 [&>img]:rounded-xl" />
             </motion.span>
             <div className="flex flex-col gap-1">
-              <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">Acesse o Hardo BPM</h1>
-              <p className="text-sm text-muted-foreground">Use a sua conta da empresa.</p>
+              <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
+                {config?.precisa_instalar ? "Bem-vindo ao Hardo BPM" : "Acesse o Hardo BPM"}
+              </h1>
+              <p className="text-sm text-muted-foreground">
+                {config?.precisa_instalar ? "Crie o primeiro administrador para começar." : "Use a sua conta da empresa."}
+              </p>
             </div>
           </div>
 
@@ -196,49 +211,89 @@ export default function Login({ erroInicial, aoEntrar }: Props) {
             </motion.p>
           )}
 
-          {config?.okta && (
-            <Button asChild size="lg" className="group h-12 w-full overflow-hidden">
-              <a href="/auth/login" className="relative">
-                <span aria-hidden="true" className="absolute inset-y-0 -left-1/2 w-1/3 -skew-x-12 bg-white/25 transition-transform duration-700 group-hover:translate-x-[450%]" />
-                <KeyRound /> Entrar com Okta
-                <ArrowRight className="transition-transform group-hover:translate-x-1" />
-              </a>
-            </Button>
-          )}
-          {config && !config.okta && !producao && (
-            <p className="rounded-lg bg-zinc-100 px-3 py-2.5 text-center text-sm text-muted-foreground">O login pelo Okta ainda não foi configurado.</p>
-          )}
           {!config && !erro && (
             <div className="flex justify-center py-2 text-muted-foreground"><LoaderCircle className="size-5 animate-spin" /></div>
           )}
 
+          {config?.precisa_instalar && (
+            <form onSubmit={instalar} className="flex flex-col gap-4">
+              <Campo id="inst-nome" rotulo="Seu nome" valor={nome} mudar={setNome} auto="name" foco />
+              <Campo id="inst-email" rotulo="E-mail" tipo="email" valor={login} mudar={setLogin} auto="email" />
+              <Campo id="inst-senha" rotulo="Senha" tipo="password" valor={senha} mudar={setSenha} auto="new-password"
+                ajuda="Pelo menos 8 caracteres, com letras e números." />
+              <Campo id="inst-confirma" rotulo="Repita a senha" tipo="password" valor={confirmacao} mudar={setConfirmacao} auto="new-password" />
+              <BotaoEntrar entrando={entrando} principal>Criar e entrar</BotaoEntrar>
+            </form>
+          )}
+
+          {config && !config.precisa_instalar && config.oidc && (
+            <Button asChild size="lg" className="group h-12 w-full overflow-hidden">
+              <a href="/auth/login" className="relative">
+                <span aria-hidden="true" className="absolute inset-y-0 -left-1/2 w-1/3 -skew-x-12 bg-white/25 transition-transform duration-700 group-hover:translate-x-[450%]" />
+                <KeyRound /> {config.oidc_nome}
+                <ArrowRight className="transition-transform group-hover:translate-x-1" />
+              </a>
+            </Button>
+          )}
+
+          {config && !config.precisa_instalar && config.senha && !config.dev_login && (
+            <form onSubmit={entrarSenha} className="flex flex-col gap-4">
+              {config.oidc && <Separador>ou com e-mail e senha</Separador>}
+              <Campo id="login-email" rotulo="E-mail ou usuário" valor={login} mudar={setLogin} auto="username" foco={!config.oidc} />
+              <Campo id="login-senha" rotulo="Senha" tipo="password" valor={senha} mudar={setSenha} auto="current-password"
+                ajuda="Esqueceu a senha? Peça para um administrador definir uma nova." />
+              <BotaoEntrar entrando={entrando} principal={!config.oidc}>Entrar</BotaoEntrar>
+            </form>
+          )}
+
           {config?.dev_login && (
             <form onSubmit={entrarDev} className="flex flex-col gap-4">
-              {!producao && (
-                <div className="flex items-center gap-3 text-xs font-medium text-muted-foreground">
-                  <span className="h-px flex-1 bg-border" />
-                  Login de desenvolvimento
-                  <span className="h-px flex-1 bg-border" />
-                </div>
-              )}
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="login-dev">{producao ? "Usuário" : "Login"}</Label>
-                <Input id="login-dev" required autoFocus autoComplete="username" placeholder={producao ? "seu.usuario" : "ex.: ana.ribeiro"}
-                  value={login} onChange={(e) => setLogin(e.target.value)} />
-              </div>
-              <Button type="submit" size="lg" variant={config.okta ? "outline" : "default"} className="group relative h-12 w-full overflow-hidden" disabled={entrando}>
-                {!config.okta && (
-                  <span aria-hidden="true" className="absolute inset-y-0 -left-1/2 w-1/3 -skew-x-12 bg-white/25 transition-transform duration-700 group-hover:translate-x-[450%]" />
-                )}
-                {entrando && <LoaderCircle className="animate-spin" />}
-                Entrar
-                {!entrando && <ArrowRight className="transition-transform group-hover:translate-x-1" />}
-              </Button>
+              {!producao && <Separador>Login de desenvolvimento</Separador>}
+              <Campo id="login-dev" rotulo={producao ? "Usuário" : "Login"} valor={login} mudar={setLogin} auto="username" foco
+                placeholder={producao ? "seu.usuario" : "ex.: ana.ribeiro"} />
+              <BotaoEntrar entrando={entrando} principal={!config.oidc}>Entrar</BotaoEntrar>
             </form>
           )}
         </div>
       </motion.section>
     </main>
     </>
+  );
+}
+
+function Separador({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-3 text-xs font-medium text-muted-foreground">
+      <span className="h-px flex-1 bg-border" />
+      {children}
+      <span className="h-px flex-1 bg-border" />
+    </div>
+  );
+}
+
+function Campo({ id, rotulo, valor, mudar, tipo = "text", auto, foco, placeholder, ajuda }: {
+  id: string; rotulo: string; valor: string; mudar: (v: string) => void; tipo?: string;
+  auto?: string; foco?: boolean; placeholder?: string; ajuda?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor={id}>{rotulo}</Label>
+      <Input id={id} type={tipo} required autoFocus={foco} autoComplete={auto} placeholder={placeholder}
+        value={valor} onChange={(e) => mudar(e.target.value)} aria-describedby={ajuda ? `${id}-ajuda` : undefined} />
+      {ajuda && <p id={`${id}-ajuda`} className="text-xs text-muted-foreground">{ajuda}</p>}
+    </div>
+  );
+}
+
+function BotaoEntrar({ entrando, principal, children }: { entrando: boolean; principal: boolean; children: ReactNode }) {
+  return (
+    <Button type="submit" size="lg" variant={principal ? "default" : "outline"} className="group relative h-12 w-full overflow-hidden" disabled={entrando}>
+      {principal && (
+        <span aria-hidden="true" className="absolute inset-y-0 -left-1/2 w-1/3 -skew-x-12 bg-white/25 transition-transform duration-700 group-hover:translate-x-[450%]" />
+      )}
+      {entrando && <LoaderCircle className="animate-spin" />}
+      {children}
+      {!entrando && <ArrowRight className="transition-transform group-hover:translate-x-1" />}
+    </Button>
   );
 }

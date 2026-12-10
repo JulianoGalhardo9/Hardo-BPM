@@ -1,6 +1,5 @@
 """Dependências comuns das rotas: usuário logado e repositórios."""
 
-from collections.abc import Iterator
 from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request, status
@@ -10,16 +9,15 @@ from app.config import Ambiente, Settings, get_settings
 from app.infra.acessos import Acesso, LogAcessosMemoria, Resultado
 from app.infra.anexos import AnexosMemoria
 from app.infra.avisos import AvisosMemoria
-from app.infra.db import get_session
 from app.infra.email import CaixaEmails, EnviadorEmail
 from app.infra.exemplos import funcoes_exemplo, usuarios_exemplo
 from app.infra.funcoes import RepositorioFuncoesMemoria
 from app.infra.usuarios import (
     AcessoRemovido,
     PerfilExterno,
+    RegistroUsuario,
     RepositorioUsuarios,
     RepositorioUsuariosMemoria,
-    RepositorioUsuariosSql,
 )
 
 CHAVE_SESSAO = "usuario"
@@ -63,9 +61,11 @@ class UsuarioLogado(BaseModel):
     perfil: str = "usuario"  # usuario ou admin
     marcas: list[str] = []  # subfunção: marcas inteiras a que a pessoa tem acesso
     lojas: list[str] = []  # subfunção: lojas avulsas, além das marcas
+    tem_senha: bool = False  # entra com senha do sistema (pode trocá-la)
+    trocar_senha: bool = False  # senha provisória: a tela pede uma nova antes de seguir
 
 
-# Protótipo: sem banco, os usuários ficam na memória da API, com pessoas de exemplo
+# Os repositórios trabalham na memória; o armazém grava tudo no banco (ver main.py)
 _repo_memoria = RepositorioUsuariosMemoria(usuarios_exemplo())
 _repo_funcoes = RepositorioFuncoesMemoria(funcoes_exemplo())
 _log_acessos = LogAcessosMemoria()
@@ -99,21 +99,18 @@ def get_repositorio_funcoes() -> RepositorioFuncoesMemoria:
     return _repo_funcoes
 
 
-def get_repositorio_usuarios(settings: SettingsDep) -> Iterator[RepositorioUsuarios]:
-    if settings.database_url is None and settings.ambiente == Ambiente.DESENVOLVIMENTO:
-        yield _repo_memoria
-        return
-    for sessao in get_session():
-        yield RepositorioUsuariosSql(sessao)
+def get_repositorio_usuarios() -> RepositorioUsuarios:
+    return _repo_memoria
 
 
 def _ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
-def registrar_saida(request: Request, origem: str) -> None:
+def registrar_saida(request: Request) -> None:
     dados: dict[str, Any] | None = request.session.get(CHAVE_SESSAO)
     if dados:
+        origem = str(request.session.get("origem") or "—")
         _log_acessos.registrar(
             Acesso(dados["login"], dados["nome"], Resultado.SAIU, origem, _ip(request))
         )
@@ -124,7 +121,7 @@ def iniciar_sessao(
     perfil: PerfilExterno,
     repo: RepositorioUsuarios,
     settings: Settings,
-    origem: str = "Okta",
+    origem: str = "Login corporativo",
 ) -> UsuarioLogado:
     try:
         registro = repo.sincronizar(perfil)
@@ -135,7 +132,11 @@ def iniciar_sessao(
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "Seu acesso foi removido. Fale com um admin do sistema."
         ) from erro
-    usuario = UsuarioLogado(
+    return abrir_sessao(request, registro, settings, origem)
+
+
+def usuario_da_sessao(registro: RegistroUsuario, settings: Settings) -> UsuarioLogado:
+    return UsuarioLogado(
         id=registro.id,
         login=registro.login,
         nome=registro.nome,
@@ -145,9 +146,18 @@ def iniciar_sessao(
         perfil=registro.perfil_efetivo(settings.grupo_dev),
         marcas=list(registro.marcas),
         lojas=list(registro.lojas),
+        tem_senha=registro.senha_hash is not None,
+        trocar_senha=registro.trocar_senha,
     )
+
+
+def abrir_sessao(
+    request: Request, registro: RegistroUsuario, settings: Settings, origem: str
+) -> UsuarioLogado:
+    usuario = usuario_da_sessao(registro, settings)
     request.session.clear()
     request.session[CHAVE_SESSAO] = usuario.model_dump()
+    request.session["origem"] = origem  # como entrou (para o log da saída)
     _log_acessos.registrar(
         Acesso(usuario.login, usuario.nome, Resultado.ENTROU, origem, _ip(request))
     )
@@ -172,12 +182,20 @@ def usuario_atual(
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "Seu acesso foi removido. Fale com um admin do sistema."
         )
+    if usuario.trocar_senha and request.url.path not in _LIVRES_COM_SENHA_PROVISORIA:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Troque a sua senha provisória para continuar."
+        )
     return usuario
+
+
+# com senha provisória, só dá para ver quem é e trocar a senha
+_LIVRES_COM_SENHA_PROVISORIA = {"/api/me", "/auth/senha"}
 
 
 def usuario_dev(usuario: Annotated[UsuarioLogado, Depends(usuario_atual)]) -> UsuarioLogado:
     if not usuario.eh_dev:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Acesso restrito aos desenvolvedores")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Acesso restrito aos admins")
     return usuario
 
 

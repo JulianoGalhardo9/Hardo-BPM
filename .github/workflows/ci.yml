@@ -18,8 +18,6 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy app tests
       - run: uv run pytest -q
-      - name: SQL da migração (modo offline)
-        run: uv run alembic upgrade head --sql > /dev/null
 
   frontend:
     runs-on: ubuntu-latest

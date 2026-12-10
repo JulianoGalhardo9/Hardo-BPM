@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 
 from app.api.deps import (
     LogAcessosDep,
@@ -25,6 +25,7 @@ from app.construtor.definicao import Processo
 from app.infra.funcoes import Funcao, FuncaoNaoEncontrada, RegraFuncaoViolada
 from app.infra.lojas import LojaNaoEncontrada, RegraLojaViolada
 from app.infra.lojas import RepositorioLojasMemoria as RepoLojas
+from app.infra.senhas import SenhaFraca, conferir_forca, gerar_resumo
 from app.infra.usuarios import RegistroUsuario, RegraUsuarioViolada, UsuarioNaoEncontrado
 
 router = APIRouter(prefix="/api/admin", tags=["administração"], dependencies=[Depends(usuario_dev)])
@@ -56,16 +57,9 @@ AREAS = [
     AreaAdmin(
         id="catalogo",
         titulo="Fontes de dados",
-        descricao="Procedures liberadas para listas, automações e responsáveis.",
+        descricao="SQL Server e APIs liberados para listas, automações e responsáveis.",
         fase=2,
-        disponivel=False,
-    ),
-    AreaAdmin(
-        id="atencao",
-        titulo="Fila de atenção",
-        descricao="Automações com erro aguardando correção e reexecução.",
-        fase=5,
-        disponivel=False,
+        disponivel=True,
     ),
 ]
 
@@ -117,10 +111,15 @@ class UsuarioAdmin(BaseModel):
     cadastrado_por: str | None
     criado_em: datetime
     ultimo_login_em: datetime | None
+    tem_senha: bool = False  # entra com senha do sistema
+    trocar_senha: bool = False  # senha provisória, ainda não trocada
 
 
 class NovoUsuario(BaseModel):
     email: EmailStr
+    nome: str | None = Field(None, max_length=200)
+    # senha provisória (a pessoa troca no 1º acesso); vazia = só entra pelo login corporativo
+    senha: str | None = Field(None, max_length=200)
     perfil: PerfilTela = "usuario"
     funcoes: list[str] = []
     marcas: list[str] = []
@@ -218,6 +217,8 @@ def _saida(r: RegistroUsuario, grupo_dev: str, catalogo: RepoLojas) -> UsuarioAd
         cadastrado_por=r.cadastrado_por,
         criado_em=r.criado_em,
         ultimo_login_em=r.ultimo_login_em,
+        tem_senha=r.senha_hash is not None,
+        trocar_senha=r.trocar_senha,
     )
 
 
@@ -296,11 +297,21 @@ def cadastrar_usuario(
     funcoes: RepoFuncoesDep,
 ) -> UsuarioAdmin:
     ids = _conferir_funcoes(dados.funcoes, funcoes)
+    senha = (dados.senha or "").strip()
+    if senha:
+        try:
+            conferir_forca(senha)
+        except SenhaFraca as erro:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(erro)) from erro
     try:
         marcas, lojas_ = _conferir(dados.marcas, dados.lojas, catalogo)
         r = repo.cadastrar(str(dados.email), dados.perfil, marcas, lojas_, por=eu.login)
     except RegraUsuarioViolada as erro:
         raise HTTPException(status.HTTP_409_CONFLICT, str(erro)) from erro
+    if dados.nome and dados.nome.strip():
+        r.nome = dados.nome.strip()
+    if senha:
+        r = repo.definir_senha(r.id, gerar_resumo(senha), True, por=eu.login)
     funcoes.definir_da_pessoa(r.login, ids)
     return _com_funcoes(_saida(r, settings.grupo_dev, catalogo), funcoes)
 
@@ -323,6 +334,31 @@ def mudar_perfil(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Usuário não encontrado") from erro
     except RegraUsuarioViolada as erro:
         raise HTTPException(status.HTTP_409_CONFLICT, str(erro)) from erro
+    return _com_funcoes(_saida(r, settings.grupo_dev, catalogo), funcoes)
+
+
+class SenhaProvisoria(BaseModel):
+    senha: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/usuarios/{usuario_id}/senha")
+def definir_senha_provisoria(
+    usuario_id: int,
+    dados: SenhaProvisoria,
+    eu: DevDep,
+    repo: RepoUsuariosDep,
+    settings: SettingsDep,
+    catalogo: LojasDep,
+    funcoes: RepoFuncoesDep,
+) -> UsuarioAdmin:
+    """Senha provisória (cadastro ou "esqueci a senha"): a pessoa troca no próximo acesso."""
+    try:
+        conferir_forca(dados.senha)
+        r = repo.definir_senha(usuario_id, gerar_resumo(dados.senha), True, por=eu.login)
+    except SenhaFraca as erro:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(erro)) from erro
+    except UsuarioNaoEncontrado as erro:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Usuário não encontrado") from erro
     return _com_funcoes(_saida(r, settings.grupo_dev, catalogo), funcoes)
 
 

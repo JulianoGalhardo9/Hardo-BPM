@@ -1,7 +1,7 @@
 # ruff: noqa: E402
 import os
 
-os.environ["BPM_ARQUIVO_DADOS"] = ""  # os testes nunca leem nem gravam o arquivo do protótipo
+os.environ["BPM_DATABASE_URL"] = ""  # os testes nunca leem nem gravam no banco
 
 from collections.abc import Iterator
 
@@ -27,19 +27,21 @@ def repo() -> RepositorioUsuariosMemoria:
 
 
 def _cliente(settings: Settings, repo: RepositorioUsuariosMemoria) -> Iterator[TestClient]:
+    # fora de dev o cookie de sessão só vai por HTTPS
     deps._repo_funcoes = RepositorioFuncoesMemoria(funcoes_exemplo())  # cada teste do zero
     deps._avisos = AvisosMemoria()
     deps._anexos = AnexosMemoria()
     # e-mails: nunca saem nos testes (sem SMTP nas configurações de teste) e ficam na caixa
     deps._emails = CaixaEmails()
     deps._enviador = EnviadorEmail(lambda: deps._emails, lambda: settings, em_segundo_plano=False)
-    processos._lojas = RepositorioLojasMemoria(
-        lambda: processos._catalogo.listar("CAD_LISTA_LOJAS", {})
-    )
+    processos._lojas = RepositorioLojasMemoria(lambda: processos._catalogo.listar_lojas())
     app = create_app(settings)
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_repositorio_usuarios] = lambda: repo
-    with TestClient(app) as cliente:
+    https = settings.ambiente != Ambiente.DESENVOLVIMENTO
+    with TestClient(
+        app, base_url="https://testserver" if https else "http://testserver"
+    ) as cliente:
         yield cliente
 
 
@@ -53,9 +55,9 @@ def cliente_producao(repo: RepositorioUsuariosMemoria) -> Iterator[TestClient]:
     settings = Settings(
         ambiente=Ambiente.PRODUCAO,
         session_secret="segredo-de-teste-producao",
-        okta_issuer="https://exemplo.okta.com/oauth2/default",
-        okta_client_id="cliente",
-        okta_client_secret="segredo",
+        oidc_issuer="https://exemplo.okta.com/oauth2/default",
+        oidc_client_id="cliente",
+        oidc_client_secret="segredo",
         _env_file=None,
     )
     yield from _cliente(settings, repo)

@@ -20,10 +20,11 @@ from app.api.deps import (
     UsuarioLogado,
     VerHomologacaoDep,
 )
-from app.catalogo.simulado import CatalogoSimulado, Linha
+from app.catalogo.catalogo import Catalogo, LeitorCatalogo, Linha
+from app.config import get_settings
 from app.construtor.acesso import formulario_do_inicio
 from app.construtor.definicao import Etapa, Processo
-from app.exportacao.comandos import DadosPedido, ExportadorSimulado, montar
+from app.exportacao.comandos import DadosPedido, Exportador, ExportadorSimulado, montar
 from app.formularios.condicoes import avaliar, valor_por_condicao
 from app.formularios.esquema import Campo, Exibicao, FonteLista, Formulario, TipoCampo
 from app.formularios.validacao import limpar_respostas, validar_respostas
@@ -37,8 +38,8 @@ from app.motor.motor import DecisaoInvalida, Evento, Instancia, Motor, Tarefa
 router = APIRouter(prefix="/api", tags=["workspace"])
 
 _repo = RepositorioProcessosMemoria(processos_exemplo())
-_catalogo = CatalogoSimulado()
-_lojas = RepositorioLojasMemoria(lambda: _catalogo.listar("CAD_LISTA_LOJAS", {}))
+_catalogo = Catalogo(get_settings(), com_exemplos=get_settings().carregar_exemplos)
+_lojas = RepositorioLojasMemoria(lambda: _catalogo.listar_lojas())
 
 
 def get_repo_processos() -> RepositorioProcessosMemoria:
@@ -49,7 +50,7 @@ def get_lojas() -> RepositorioLojasMemoria:
     return _lojas
 
 
-def get_catalogo() -> CatalogoSimulado:
+def get_catalogo() -> Catalogo:
     return _catalogo
 
 
@@ -58,12 +59,12 @@ def agora_local() -> datetime:
 
 
 RepoDep = Annotated[RepositorioProcessosMemoria, Depends(get_repo_processos)]
-CatalogoDep = Annotated[CatalogoSimulado, Depends(get_catalogo)]
+CatalogoDep = Annotated[Catalogo, Depends(get_catalogo)]
 LojasDep = Annotated[RepositorioLojasMemoria, Depends(get_lojas)]
 
 
 # protótipo: nada é gravado no banco; no MVP vira o executor configurado (ver CLAUDE.md)
-EXPORTADOR = ExportadorSimulado()
+EXPORTADOR: Exportador = ExportadorSimulado()
 
 
 def exportar_pedido(p: Processo, inst: Instancia) -> None:
@@ -78,7 +79,7 @@ _CADEIA_SUBPROCESSOS: ContextVar[tuple[str, ...]] = ContextVar("cadeia_subproces
 
 def criar_motor(
     repo: RepositorioProcessosMemoria,
-    catalogo: CatalogoSimulado,
+    catalogo: LeitorCatalogo,
     usuarios: RepositorioUsuarios | None = None,
     funcoes: RepositorioFuncoesMemoria | None = None,
 ) -> Motor:
@@ -171,7 +172,7 @@ def criar_motor(
 
 def vencer_prazos(
     repo: RepositorioProcessosMemoria,
-    catalogo: CatalogoSimulado,
+    catalogo: LeitorCatalogo,
     usuarios: RepositorioUsuarios,
     funcoes: RepositorioFuncoesMemoria,
     protocolo: str | None = None,
@@ -306,7 +307,7 @@ def _campo(form: Formulario, campo_id: str, coluna: str | None) -> Campo:
     raise HTTPException(status.HTTP_404_NOT_FOUND, "Campo não encontrado")
 
 
-def _ler(catalogo: CatalogoSimulado, fonte: FonteLista, valores: dict[str, Any]) -> list[Linha]:
+def _ler(catalogo: LeitorCatalogo, fonte: FonteLista, valores: dict[str, Any]) -> list[Linha]:
     """Lê o objeto com os campos ligados (IN, ou o filtro da view/tabela); vazio se falta algum."""
     if fonte.le_parametros:
         params = {p: valores.get(c) for p, c in fonte.parametros.items()}
@@ -326,7 +327,7 @@ def _ler(catalogo: CatalogoSimulado, fonte: FonteLista, valores: dict[str, Any])
     return catalogo.ler(fonte.procedure, fonte.objeto, {}, filtros)
 
 
-def opcoes(catalogo: CatalogoSimulado, campo: Campo, valores: dict[str, Any]) -> list[OpcaoLista]:
+def opcoes(catalogo: LeitorCatalogo, campo: Campo, valores: dict[str, Any]) -> list[OpcaoLista]:
     """Opções da lista: a coluna escolhida (sem repetir) ou, sem coluna, as colunas id e rotulo."""
     assert campo.lista is not None
     coluna = campo.lista.coluna
@@ -347,9 +348,7 @@ class RespostaConsulta(BaseModel):
     valores: dict[str, Any] = {}  # coluna devolvida -> valor
 
 
-def consultar(
-    catalogo: CatalogoSimulado, campo: Campo, valores: dict[str, Any]
-) -> RespostaConsulta:
+def consultar(catalogo: LeitorCatalogo, campo: Campo, valores: dict[str, Any]) -> RespostaConsulta:
     """Botão, texto ou número: lê o objeto com os campos ligados e devolve a primeira linha."""
     assert campo.lista is not None
     linhas = _ler(catalogo, campo.lista, valores)
@@ -376,7 +375,7 @@ def _valor_sistema(padrao: Any, usuario: UsuarioLogado) -> Any:
 
 
 def _conferir_listas(
-    form: Formulario, respostas: dict[str, Any], catalogo: CatalogoSimulado
+    form: Formulario, respostas: dict[str, Any], catalogo: LeitorCatalogo
 ) -> dict[str, str]:
     """Escolhas precisam existir na lista; campos automáticos vêm da linha escolhida."""
     erros: dict[str, str] = {}

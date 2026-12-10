@@ -47,11 +47,14 @@ class Email:
     erro: str | None = None
     desviado_para: str | None = None
 
+    def _impressao(self) -> tuple[str, str | None]:
+        return (self.situacao, self.erro)  # só a situação do envio muda
+
 
 class CaixaEmails:
     """Todos os e-mails do sistema, do mais novo para o mais antigo."""
 
-    _PERSISTIR = ("_emails",)  # o que vai para o arquivo do protótipo
+    _PERSISTIR = ("_emails",)  # o que vai para o banco
 
     def __init__(self) -> None:
         self._emails: list[Email] = []
