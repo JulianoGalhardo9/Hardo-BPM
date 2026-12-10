@@ -3,6 +3,7 @@
 Senhas e segredos nunca ficam no código nem no repositório.
 """
 
+import secrets
 from enum import StrEnum
 from functools import lru_cache
 
@@ -117,6 +118,13 @@ class Settings(BaseSettings):
         if self.exemplos is not None:
             return self.exemplos
         return self.ambiente == Ambiente.DESENVOLVIMENTO
+
+    @property
+    def segredo_sessao(self) -> str:
+        """O segredo do cookie. Em dev, sem BPM_SESSION_SECRET, um aleatório a cada vez que a API
+        sobe (o texto padrão é público: com ele, qualquer um forjaria uma sessão de admin)."""
+        segredo = self.session_secret.get_secret_value()
+        return secrets.token_urlsafe(48) if segredo == _SEGREDO_DEV else segredo
 
     @property
     def cookie_so_https(self) -> bool:

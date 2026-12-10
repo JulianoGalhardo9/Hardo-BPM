@@ -196,3 +196,25 @@ def test_modo_producao_so_em_dev(cliente: TestClient) -> None:
     assert cliente.get("/auth/config").json()["dev_login"] is True  # continua entrando
     assert cliente.put("/api/admin/modo", json={"modo": "dev"}).status_code == 200
     assert cliente.get("/auth/config").json()["ambiente"] == "dev"
+
+
+def test_login_de_teste_so_vale_no_proprio_computador(cliente: TestClient) -> None:
+    from fastapi.testclient import TestClient as Cliente
+
+    de_fora = Cliente(cliente.app, client=("203.0.113.9", 5000))
+    assert de_fora.get("/auth/config").json()["dev_login"] is False
+    assert de_fora.post("/auth/dev-login", json={"login": "admin"}).status_code == 404
+    assert cliente.post("/auth/dev-login", json={"login": "admin"}).status_code == 200
+
+
+def test_cabecalhos_de_seguranca(cliente: TestClient) -> None:
+    r = cliente.get("/health")
+    assert r.headers["X-Frame-Options"] == "DENY"
+    assert r.headers["X-Content-Type-Options"] == "nosniff"
+    assert "frame-ancestors 'none'" in r.headers["Content-Security-Policy"]
+
+
+def test_segredo_da_sessao_em_dev_nunca_e_o_padrao() -> None:
+    s = Settings(_env_file=None)
+    assert s.segredo_sessao != s.session_secret.get_secret_value()
+    assert s.segredo_sessao != s.segredo_sessao  # um novo a cada vez que a API sobe

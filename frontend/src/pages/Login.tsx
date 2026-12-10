@@ -44,6 +44,7 @@ export default function Login({ erroInicial, aoEntrar }: Props) {
   const [senha, setSenha] = useState("");
   const [nome, setNome] = useState("");
   const [confirmacao, setConfirmacao] = useState("");
+  const [codigo, setCodigo] = useState("");
   const [entrando, setEntrando] = useState(false);
   const parado = useReducedMotion();
 
@@ -95,7 +96,7 @@ export default function Login({ erroInicial, aoEntrar }: Props) {
   const instalar = (e: FormEvent) =>
     tentar(e, async () => {
       if (senha !== confirmacao) throw new Error("As duas senhas não são iguais.");
-      return api.instalar(nome, login, senha);
+      return api.instalar(codigo, nome, login, senha);
     });
 
   // modo produção (no protótipo): o login fica como será de verdade, sem a cara de teste
@@ -217,7 +218,9 @@ export default function Login({ erroInicial, aoEntrar }: Props) {
 
           {config?.precisa_instalar && (
             <form onSubmit={instalar} className="flex flex-col gap-4">
-              <Campo id="inst-nome" rotulo="Seu nome" valor={nome} mudar={setNome} auto="name" foco />
+              <Campo id="inst-codigo" rotulo="Código de instalação" valor={codigo} mudar={setCodigo} auto="off" foco
+                ajuda="Aparece no terminal (log) do servidor onde o Hardo BPM foi ligado." />
+              <Campo id="inst-nome" rotulo="Seu nome" valor={nome} mudar={setNome} auto="name" />
               <Campo id="inst-email" rotulo="E-mail" tipo="email" valor={login} mudar={setLogin} auto="email" />
               <Campo id="inst-senha" rotulo="Senha" tipo="password" valor={senha} mudar={setSenha} auto="new-password"
                 ajuda="Pelo menos 8 caracteres, com letras e números." />

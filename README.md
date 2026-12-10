@@ -168,7 +168,7 @@ uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 As telas e o sistema ficam juntos em **http://servidor:8000**. Na internet ou na rede da empresa, coloque um endereço com **HTTPS** na frente (IIS, nginx, Caddy ou o que a TI já usa). Rode **um** processo do sistema por banco.
 
-**5. Crie o primeiro administrador:** no primeiro acesso, a tela pede o nome, o e-mail e a senha de quem vai administrar. Depois, em **Administração › Usuários**, cadastre as pessoas com uma senha provisória, que cada uma troca no primeiro acesso.
+**5. Crie o primeiro administrador:** no primeiro acesso, a tela pede o **código de instalação**, que aparece no terminal do servidor quando o sistema liga (assim, só quem tem acesso ao servidor consegue criar o admin), e o nome, o e-mail e a senha de quem vai administrar. Depois, em **Administração › Usuários**, cadastre as pessoas com uma senha provisória, que cada uma troca no primeiro acesso.
 
 ### Opcional: login da empresa
 
@@ -194,7 +194,7 @@ Sim. O Hardo BPM é de código aberto, sob a licença MIT: você pode usar, copi
 Não. Os processos e formulários são montados na própria tela, arrastando e preenchendo campos.
 
 **Meus dados ficam guardados onde?**
-No banco que você escolher (veja "Usar na sua empresa"). Na demonstração, num arquivo dentro da pasta do projeto: para começar do zero, apague a pasta `backend/dados`.
+No banco que você escolher (veja "Usar na sua empresa"). Na demonstração, num arquivo dentro da pasta do projeto: para começar do zero, apague a pasta `backend/dados`. Cada empresa que instala tem o seu próprio banco, no servidor dela: não existe banco central, e ninguém de fora (nem quem fez o Hardo BPM) vê os dados.
 
 **Já dá para usar de verdade na minha empresa?**
 Sim. Siga o passo a passo de "Usar na sua empresa": o sistema começa vazio, guarda tudo num banco de dados e tem login com senha ou com a conta da empresa.

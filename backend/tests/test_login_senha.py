@@ -22,11 +22,13 @@ def prod(repo: RepositorioUsuariosMemoria) -> Iterator[TestClient]:
     yield from _cliente(s, repo)
 
 
+def _codigo(c: TestClient) -> str:
+    return str(c.app.state.codigo_instalacao)  # type: ignore[attr-defined]
+
+
 def _instalar(c: TestClient) -> None:
-    r = c.post(
-        "/auth/instalacao",
-        json={"nome": "Maria Admin", "email": "maria@empresa.com", "senha": SENHA},
-    )
+    dados = {"nome": "Maria Admin", "email": "maria@empresa.com", "senha": SENHA}
+    r = c.post("/auth/instalacao", json={**dados, "codigo": _codigo(c)})
     assert r.status_code == 201, r.text
 
 
@@ -39,14 +41,18 @@ def test_resumo_da_senha() -> None:
 
 def test_instalacao_cria_o_primeiro_admin_uma_vez(prod: TestClient) -> None:
     assert prod.get("/auth/config").json()["precisa_instalar"] is True
-    fraca = {"nome": "M", "email": "m@empresa.com", "senha": "1234"}
+    dados = {"nome": "M", "email": "m@empresa.com", "senha": SENHA}
+    # sem o código do terminal do servidor, ninguém vira admin
+    r = prod.post("/auth/instalacao", json={**dados, "codigo": "ERRADO"})
+    assert r.status_code == 403 and "terminal" in r.json()["detail"]
+    fraca = {**dados, "senha": "1234", "codigo": _codigo(prod)}
     assert prod.post("/auth/instalacao", json=fraca).status_code == 422
     _instalar(prod)
     me = prod.get("/api/me").json()
     assert me["eh_dev"] is True and me["tem_senha"] is True
     assert prod.get("/auth/config").json()["precisa_instalar"] is False
     # depois de instalado, ninguém cria outro "primeiro admin"
-    outro = {"nome": "X", "email": "x@empresa.com", "senha": SENHA}
+    outro = {"nome": "X", "email": "x@empresa.com", "senha": SENHA, "codigo": "QUALQUER"}
     assert prod.post("/auth/instalacao", json=outro).status_code == 409
 
 
@@ -130,3 +136,33 @@ def test_sem_login_com_senha_a_rota_nao_existe(repo: RepositorioUsuariosMemoria)
     for c in _cliente(s, repo):
         assert c.post("/auth/login", json={"usuario": "a", "senha": "b"}).status_code == 404
         assert c.get("/auth/config").json()["precisa_instalar"] is False
+
+
+def test_trocar_a_senha_derruba_as_outras_sessoes(prod: TestClient) -> None:
+    _instalar(prod)
+    prod.post("/api/admin/usuarios", json={"email": "joao@empresa.com", "senha": "provisoria-1"})
+    prod.post("/auth/logout")
+    entrar = {"usuario": "joao@empresa.com", "senha": "provisoria-1"}
+    prod.post("/auth/login", json=entrar)
+    prod.post("/auth/senha", json={"atual": "provisoria-1", "nova": "minha-senha-2"})
+    assert prod.get("/api/processos").status_code == 200  # quem trocou continua
+    outro = TestClient(prod.app, base_url="https://testserver")
+    outro.post("/auth/login", json={"usuario": "joao@empresa.com", "senha": "minha-senha-2"})
+    assert outro.get("/api/me").status_code == 200
+    prod.post("/auth/senha", json={"atual": "minha-senha-2", "nova": "outra-senha-3"})
+    r = outro.get("/api/me")  # a sessão aberta com a senha antiga cai
+    assert r.status_code == 401 and "senha mudou" in r.json()["detail"]
+
+
+def test_tirar_o_admin_vale_na_hora(prod: TestClient) -> None:
+    _instalar(prod)
+    joao = prod.post(
+        "/api/admin/usuarios",
+        json={"email": "joao@empresa.com", "senha": "joao-senha-1", "perfil": "admin"},
+    ).json()
+    outro = TestClient(prod.app, base_url="https://testserver")
+    outro.post("/auth/login", json={"usuario": "joao@empresa.com", "senha": "joao-senha-1"})
+    outro.post("/auth/senha", json={"atual": "joao-senha-1", "nova": "joao-senha-2"})
+    assert outro.get("/api/admin/usuarios").status_code == 200
+    prod.patch(f"/api/admin/usuarios/{joao['id']}", json={"perfil": "usuario"})
+    assert outro.get("/api/admin/usuarios").status_code == 403  # sem esperar novo login

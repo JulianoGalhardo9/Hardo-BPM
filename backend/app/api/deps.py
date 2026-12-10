@@ -1,5 +1,6 @@
 """Dependências comuns das rotas: usuário logado e repositórios."""
 
+import hashlib
 from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request, status
@@ -151,12 +152,22 @@ def usuario_da_sessao(registro: RegistroUsuario, settings: Settings) -> UsuarioL
     )
 
 
+def marca_da_senha(registro: RegistroUsuario) -> str:
+    """Muda quando a senha muda: a sessão aberta com a senha antiga deixa de valer."""
+    return hashlib.sha256((registro.senha_hash or "").encode()).hexdigest()[:16]
+
+
+def gravar_sessao(request: Request, registro: RegistroUsuario, usuario: UsuarioLogado) -> None:
+    request.session[CHAVE_SESSAO] = usuario.model_dump()
+    request.session["senha"] = marca_da_senha(registro)
+
+
 def abrir_sessao(
     request: Request, registro: RegistroUsuario, settings: Settings, origem: str
 ) -> UsuarioLogado:
     usuario = usuario_da_sessao(registro, settings)
     request.session.clear()
-    request.session[CHAVE_SESSAO] = usuario.model_dump()
+    gravar_sessao(request, registro, usuario)
     request.session["origem"] = origem  # como entrou (para o log da saída)
     _log_acessos.registrar(
         Acesso(usuario.login, usuario.nome, Resultado.ENTROU, origem, _ip(request))
@@ -165,7 +176,9 @@ def abrir_sessao(
 
 
 def usuario_atual(
-    request: Request, repo: Annotated[RepositorioUsuarios, Depends(get_repositorio_usuarios)]
+    request: Request,
+    repo: Annotated[RepositorioUsuarios, Depends(get_repositorio_usuarios)],
+    settings: SettingsDep,
 ) -> UsuarioLogado:
     dados: dict[str, Any] | None = request.session.get(CHAVE_SESSAO)
     if not dados:
@@ -176,12 +189,18 @@ def usuario_atual(
         # Sessão de uma versão anterior do sistema: pede login de novo
         request.session.clear()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Faça login para continuar") from None
-    if not repo.ativo(usuario.id):
+    registro = repo.obter(usuario.id)
+    if registro is None or not registro.ativo or registro.login != usuario.login:
         # acesso removido (ou usuário apagado) depois do login: a sessão aberta não vale mais
         request.session.clear()
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "Seu acesso foi removido. Fale com um admin do sistema."
         )
+    if request.session.get("senha") != marca_da_senha(registro):
+        request.session.clear()  # a senha foi trocada ou redefinida depois deste login
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sua senha mudou. Entre de novo.")
+    # acesso, funções e lojas sempre como estão agora (tirar o admin vale na hora)
+    usuario = usuario_da_sessao(registro, settings)
     if usuario.trocar_senha and request.url.path not in _LIVRES_COM_SENHA_PROVISORIA:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "Troque a sua senha provisória para continuar."

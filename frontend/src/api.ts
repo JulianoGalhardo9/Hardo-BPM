@@ -695,8 +695,8 @@ export const api = {
       throw e;
     }
   },
-  instalar: (nome: string, email: string, senha: string) =>
-    requisicao<Usuario>("/auth/instalacao", { method: "POST", body: JSON.stringify({ nome, email, senha }) }),
+  instalar: (codigo: string, nome: string, email: string, senha: string) =>
+    requisicao<Usuario>("/auth/instalacao", { method: "POST", body: JSON.stringify({ codigo, nome, email, senha }) }),
   trocarSenha: (atual: string, nova: string) =>
     requisicao<Usuario>("/auth/senha", { method: "POST", body: JSON.stringify({ atual, nova }) }),
   definirSenhaProvisoria: (id: number, senha: string) =>

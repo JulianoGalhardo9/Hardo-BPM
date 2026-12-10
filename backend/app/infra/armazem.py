@@ -70,6 +70,20 @@ def criar_motor_banco(url: str) -> Engine:
     return create_engine(url, **argumentos)
 
 
+def _proteger_arquivo(url: str) -> None:
+    """SQLite: o arquivo do banco (e a pasta) só para o usuário do sistema que roda a API."""
+    u = make_url(url)
+    if u.get_backend_name() != "sqlite" or not u.database or u.database == ":memory:":
+        return
+    arquivo = Path(u.database)
+    try:
+        arquivo.parent.chmod(0o700)
+        for f in arquivo.parent.glob(f"{arquivo.name}*"):  # inclui -wal e -journal
+            f.chmod(0o600)
+    except OSError:  # Windows ou pasta de outro dono: fica como o sistema operacional decidir
+        log.warning("Não deu para restringir o acesso ao arquivo %s", arquivo)
+
+
 def _id_item(prefixo: str, valor: Any) -> str:
     texto = json.dumps(para_json(valor), sort_keys=True, ensure_ascii=False)
     chave = f"{prefixo}:{texto}"
@@ -83,6 +97,7 @@ class ArmazemBanco:
         """`objetos`: nome → função que devolve o repositório atual (os testes os trocam)."""
         self.motor = criar_motor_banco(url)
         _metadata.create_all(self.motor)
+        _proteger_arquivo(url)
         self._objetos = objetos
         self._trava = threading.Lock()
         # o que está no banco: chave → (impressão do item, resumo do JSON)

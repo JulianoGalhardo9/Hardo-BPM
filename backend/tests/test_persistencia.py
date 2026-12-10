@@ -171,3 +171,12 @@ def test_api_reiniciada_continua_com_os_dados(tmp_path: Path) -> None:
     with subir() as c:  # outra "API", mesmo banco
         c.post("/auth/dev-login", json={"login": "ana.ribeiro"})
         assert c.get(f"/api/pedidos/{protocolo}").json()["status"] == "em_andamento"
+
+
+def test_arquivo_do_banco_so_para_o_dono(tmp_path: Path) -> None:
+    import stat
+
+    ArmazemBanco(_url(tmp_path), {"f": lambda: RepositorioFuncoesMemoria([])})
+    arquivo = tmp_path / "dados" / "hardo.db"
+    assert stat.S_IMODE(arquivo.stat().st_mode) == 0o600
+    assert stat.S_IMODE(arquivo.parent.stat().st_mode) == 0o700

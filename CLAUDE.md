@@ -32,6 +32,14 @@ O Hardo BPM deixou de ser protótipo: qualquer empresa instala, começa vazia e 
 - **Fontes de dados (`catalogo/`, `api/fontes.py`, tela `pages/Fontes.tsx`):** o catálogo junta os exemplos simulados, os objetos do SQL Server liberados pelo admin (`catalogo/sql.py`: lê `sys.objects`/`sys.parameters`/`sys.columns`, só `EXEC` e `SELECT` com nomes conferidos e parâmetros; `BPM_INTEGRACAO_SQL`) e chamadas HTTP cadastradas (`catalogo/http.py`: JSON, cabeçalhos mascarados na tela, `Idempotency-Key` com a chave de execução). Ação não é testada pela tela (grava dados); fonte em uso não é desligada nem apagada.
 - **A API serve as telas** compiladas (`BPM_PASTA_TELAS`, padrão `../frontend/dist`): na instalação, um processo só.
 - A "Fila de atenção" saiu (a tela Protocolos tem o filtro "Precisam de atenção").
+- **Segurança (revisão de 10/12/2026):**
+  - Instalação nova: o primeiro admin só é criado com o **código de instalação** que a API mostra no log ao subir (`app.state.codigo_instalacao`, vale uma vez).
+  - O login de teste (`dev`) só aceita quem está no próprio computador da API (`auth.dev_login_liberado`); em `dev`, sem `BPM_SESSION_SECRET`, o segredo do cookie é aleatório a cada vez que a API sobe.
+  - A cada chamada, a sessão é conferida contra o cadastro: acesso, funções e lojas valem na hora (tirar o admin não espera novo login) e trocar ou redefinir a senha derruba as outras sessões (marca da senha na sessão).
+  - Login com senha: a trava conta os erros por usuário + IP, e o tempo da resposta é o mesmo com ou sem o usuário.
+  - Cabeçalhos em toda resposta: `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: same-origin`.
+  - Arquivo SQLite e a pasta dele só para o usuário do sistema operacional que roda a API (600/700).
+  - Cada instalação tem o seu banco; não há banco central nem dados que saiam da empresa.
 - Ainda não há fila com retentativa para as automações (rodam na hora) nem worker separado; os prazos são conferidos por um job dentro da API.
 
 ## Visão e princípios

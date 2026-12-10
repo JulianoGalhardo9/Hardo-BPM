@@ -1,6 +1,7 @@
 """Login: e-mail e senha do próprio sistema, login corporativo (OIDC) e, só em desenvolvimento,
 o login simulado. Numa instalação nova, a tela cria o primeiro admin."""
 
+import hmac
 from typing import Any
 
 from authlib.integrations.starlette_client import OAuthError
@@ -9,7 +10,6 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from app.api.deps import (
-    CHAVE_SESSAO,
     RepoUsuariosDep,
     SettingsDep,
     UsuarioDep,
@@ -18,11 +18,12 @@ from app.api.deps import (
     abrir_sessao,
     ambiente_exibido,
     get_log_acessos,
+    gravar_sessao,
     iniciar_sessao,
     registrar_saida,
     usuario_da_sessao,
 )
-from app.config import Ambiente
+from app.config import Ambiente, Settings
 from app.infra.acessos import Acesso, Resultado
 from app.infra.oidc import PROVEDOR, perfil_do_token
 from app.infra.senhas import SenhaFraca, Tentativas, confere, conferir_forca, gerar_resumo
@@ -31,8 +32,23 @@ from app.infra.usuarios import PerfilExterno, RegraUsuarioViolada
 router = APIRouter(tags=["autenticação"])
 
 ORIGEM_SENHA = "Senha"
+# o login de teste (sem senha) só vale para quem está no próprio computador da API
+_LOCAIS = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def dev_login_liberado(request: Request, settings: Settings) -> bool:
+    return settings.dev_login_ativo and (request.client is None or request.client.host in _LOCAIS)
+
+
+def codigo_instalacao(request: Request) -> str | None:
+    """Código que só aparece no terminal da API: sem ele, quem chegasse primeiro à tela de
+    instalação viraria admin."""
+    return getattr(request.app.state, "codigo_instalacao", None)
+
+
 ORIGEM_OIDC = "Login corporativo"
 _tentativas = Tentativas()
+_RESUMO_FALSO = gerar_resumo("senha-que-ninguem-tem-123")
 
 
 class ConfigLogin(BaseModel):
@@ -54,7 +70,7 @@ def config_login(request: Request, settings: SettingsDep, repo: RepoUsuariosDep)
         senha=settings.login_senha,
         oidc=settings.oidc_configurado,
         oidc_nome=settings.oidc_nome if settings.oidc_configurado else "",
-        dev_login=settings.dev_login_ativo,
+        dev_login=dev_login_liberado(request, settings),
         precisa_instalar=settings.login_senha
         and not settings.dev_login_ativo
         and not repo.tem_admin(settings.grupo_dev),
@@ -78,7 +94,9 @@ def login_senha(
     if not settings.login_senha:
         raise HTTPException(status.HTTP_404_NOT_FOUND)
     quem = dados.usuario.strip().lower()
-    espera = _tentativas.travado(quem)
+    # trava por usuário e endereço: errar de propósito de outro lugar não bloqueia a pessoa
+    chave = f"{quem}|{_ip(request) or '-'}"
+    espera = _tentativas.travado(chave)
     if espera:
         minutos = (espera + 59) // 60
         raise HTTPException(
@@ -86,8 +104,11 @@ def login_senha(
             f"Muitas tentativas erradas. Tente de novo em {minutos} min.",
         )
     registro = repo.por_credencial(quem)
-    if registro is None or not confere(dados.senha, registro.senha_hash):
-        _tentativas.errou(quem)
+    # sem usuário (ou sem senha), confere contra um resumo qualquer: o tempo da resposta não
+    # entrega quem existe no sistema
+    guardado = registro.senha_hash if registro and registro.senha_hash else _RESUMO_FALSO
+    if not confere(dados.senha, guardado) or registro is None or not registro.senha_hash:
+        _tentativas.errou(chave)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Usuário ou senha incorretos.")
     if not registro.ativo:
         get_log_acessos().registrar(
@@ -96,11 +117,12 @@ def login_senha(
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "Seu acesso foi removido. Fale com um admin do sistema."
         )
-    _tentativas.acertou(quem)
+    _tentativas.acertou(chave)
     return abrir_sessao(request, registro, settings, ORIGEM_SENHA)
 
 
 class Instalacao(BaseModel):
+    codigo: str = Field(min_length=1, max_length=100)  # mostrado no terminal da API
     nome: str = Field(min_length=1, max_length=200)
     email: str = Field(min_length=3, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$")
     senha: str = Field(min_length=1, max_length=200)
@@ -113,11 +135,18 @@ def instalar(
     """Instalação nova: cria o primeiro admin e já entra com ele."""
     if not settings.login_senha or settings.dev_login_ativo or repo.tem_admin(settings.grupo_dev):
         raise HTTPException(status.HTTP_409_CONFLICT, "O sistema já foi instalado.")
+    esperado = codigo_instalacao(request)
+    if not esperado or not hmac.compare_digest(dados.codigo.strip().encode(), esperado.encode()):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Código de instalação incorreto. Ele aparece no terminal (log) do servidor.",
+        )
     try:
         conferir_forca(dados.senha)
         registro = repo.criar_primeiro_admin(dados.nome, dados.email, gerar_resumo(dados.senha))
     except (SenhaFraca, RegraUsuarioViolada) as erro:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(erro)) from erro
+    request.app.state.codigo_instalacao = None  # vale uma vez só
     return abrir_sessao(request, registro, settings, ORIGEM_SENHA)
 
 
@@ -151,7 +180,7 @@ def trocar_senha(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(erro)) from erro
     registro = repo.definir_senha(usuario.id, gerar_resumo(dados.nova), False, usuario.login)
     novo = usuario_da_sessao(registro, settings)
-    request.session[CHAVE_SESSAO] = novo.model_dump()
+    gravar_sessao(request, registro, novo)  # esta sessão continua; as outras caem
     return novo
 
 
@@ -203,7 +232,7 @@ def _nome_do_login(login: str) -> str:
 def dev_login(
     dados: DevLogin, request: Request, repo: RepoUsuariosDep, settings: SettingsDep
 ) -> UsuarioLogado:
-    if not settings.dev_login_ativo:
+    if not dev_login_liberado(request, settings):
         raise HTTPException(status.HTTP_404_NOT_FOUND)
     login = dados.login.strip().lower()
     admins = {a.strip().lower() for a in settings.dev_login_admins}

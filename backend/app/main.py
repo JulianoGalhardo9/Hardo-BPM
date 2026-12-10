@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -120,13 +121,41 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def ciclo(_app: FastAPI) -> AsyncIterator[None]:
         if armazem and armazem.carregar() and settings.carregar_exemplos:
             completar_exemplos()
+        if (
+            settings.login_senha
+            and not settings.dev_login_ativo
+            and not deps._repo_memoria.tem_admin(settings.grupo_dev)
+        ):
+            _app.state.codigo_instalacao = secrets.token_hex(4).upper()
+            _log.warning(
+                "INSTALAÇÃO NOVA: abra o sistema no navegador e crie o primeiro admin "
+                "com o código de instalação %s",
+                _app.state.codigo_instalacao,
+            )
         job = asyncio.create_task(conferir_prazos(armazem))
         yield
         job.cancel()
         with suppress(asyncio.CancelledError):
             await job
 
-    app = FastAPI(title="Hardo BPM", version="0.1.0", lifespan=ciclo)
+    app = FastAPI(title="Hardo BPM", version="1.0.0", lifespan=ciclo)
+    if settings.dev_login_ativo:
+        _log.warning(
+            "MODO DE DESENVOLVIMENTO: login de teste sem senha (só deste computador). "
+            "Para uso real, defina BPM_AMBIENTE=prod no backend/.env."
+        )
+
+    @app.middleware("http")
+    async def _cabecalhos_de_seguranca(
+        req: Request, seguir: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        resposta = await seguir(req)
+        # ninguém põe o sistema dentro de outro site (clickjacking) nem adivinha tipos
+        resposta.headers.setdefault("X-Frame-Options", "DENY")
+        resposta.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+        resposta.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resposta.headers.setdefault("Referrer-Policy", "same-origin")
+        return resposta
 
     if armazem:
 
@@ -147,7 +176,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.oauth = criar_oauth(settings)
     app.add_middleware(
         SessionMiddleware,
-        secret_key=settings.session_secret.get_secret_value(),
+        secret_key=settings.segredo_sessao,
         session_cookie="bpm_sessao",
         max_age=settings.session_max_age_horas * 3600,
         same_site="lax",
