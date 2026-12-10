@@ -132,7 +132,21 @@ Dica: abra um pedido como `ana.ribeiro`, saia, entre como `bruno.costa` e aprove
 
 ## Usar na sua empresa
 
-Para usar de verdade, o sistema roda num servidor da empresa (Windows ou Linux), começa vazio, sem os exemplos, e guarda tudo num banco de dados.
+Para usar de verdade, o sistema roda num servidor da empresa (Windows ou Linux), começa vazio, sem os exemplos, e guarda tudo num banco de dados que é só da empresa.
+
+### O que você precisa
+
+| Item | Para quê | Obrigatório? |
+| --- | --- | --- |
+| **Um servidor** (Windows Server 2019+, Ubuntu 22.04+ ou parecido), com 2 GB de memória ou mais | Onde o sistema fica ligado | Sim |
+| **[Python 3.12](https://www.python.org/downloads/)** e **[uv](https://docs.astral.sh/uv/getting-started/installation/)** | Rodar o sistema | Sim |
+| **[Node.js](https://nodejs.org/)** (versão LTS) | Preparar as telas (só na instalação e nas atualizações) | Sim |
+| **Um endereço com HTTPS** (certificado) na frente do sistema, pelo IIS, nginx, Caddy ou o que a TI já usa | Proteger as senhas e o login: sem HTTPS, o login não funciona fora da rede de teste | Sim |
+| **Um banco de dados:** SQLite (já vem, nada a instalar), PostgreSQL 13+ ou SQL Server 2017+ | Guardar usuários, processos, pedidos e anexos | Sim (o SQLite é o padrão) |
+| **[ODBC Driver 18 for SQL Server](https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server)** | Só se o banco do sistema for SQL Server ou se for ligar ao SQL Server da empresa | Depende |
+| **Uma rotina de backup** do banco (do arquivo `backend/dados/hardo.db`, no caso do SQLite) | Não perder os dados se o servidor tiver problema | Sim |
+| **Um servidor de e-mail (SMTP)** | Avisar as pessoas por e-mail | Não |
+| **Login corporativo com OIDC** (Google Workspace, Microsoft Entra ID, Okta, Keycloak) | Entrar com a conta da empresa, sem senha própria do sistema | Não |
 
 **1. Baixe o projeto e instale os programas** do passo anterior no servidor.
 
@@ -170,6 +184,25 @@ As telas e o sistema ficam juntos em **http://servidor:8000**. Na internet ou na
 
 **5. Crie o primeiro administrador:** no primeiro acesso, a tela pede o **código de instalação**, que aparece no terminal do servidor quando o sistema liga (assim, só quem tem acesso ao servidor consegue criar o admin), e o nome, o e-mail e a senha de quem vai administrar. Depois, em **Administração › Usuários**, cadastre as pessoas com uma senha provisória, que cada uma troca no primeiro acesso.
 
+### Antes de liberar para as pessoas
+
+Confira esta lista:
+
+- [ ] `BPM_AMBIENTE=prod` no arquivo `backend/.env` (sem isso, o sistema fica em modo de teste e avisa no log);
+- [ ] `BPM_SESSION_SECRET` preenchido com um texto secreto longo, que só a empresa conhece;
+- [ ] o endereço do sistema abre com **HTTPS**;
+- [ ] o primeiro administrador foi criado e consegue entrar;
+- [ ] o backup do banco está agendado e foi testado (restaurar uma cópia e abrir o sistema com ela);
+- [ ] só **um** processo do sistema está ligado para esse banco;
+- [ ] o arquivo `.env` e a pasta `backend/dados` não ficam acessíveis para outras pessoas do servidor.
+
+### Atualizar para uma versão nova
+
+1. Faça um backup do banco.
+2. Baixe a versão nova por cima da pasta, mantendo o seu `backend/.env` e a pasta `backend/dados`.
+3. Rode de novo `npm install` e `npm run build` na pasta `frontend`, e `uv sync` na pasta `backend`.
+4. Ligue o sistema de novo. Os dados continuam lá.
+
 ### Opcional: login da empresa
 
 Se a empresa usa Google Workspace, Microsoft 365 (Entra ID), Okta, Keycloak ou outro login com **OIDC**, preencha `BPM_OIDC_ISSUER`, `BPM_OIDC_CLIENT_ID` e `BPM_OIDC_CLIENT_SECRET`. A tela de login ganha o botão "Entrar com a conta da empresa". Quem estiver no grupo `BPM_GRUPO_DEV` entra como administrador.
@@ -184,6 +217,13 @@ Em **Administração › Fontes de dados**, o administrador escolhe o que os pro
 ### Opcional: e-mails
 
 Preencha as variáveis `BPM_SMTP_*` com o servidor de e-mail da empresa para que as pessoas recebam os avisos de tarefa nova, aprovação, reprovação e conclusão.
+
+## Limites conhecidos
+
+- **Um processo por banco:** ligue um processo só do sistema para cada banco. Com vários ao mesmo tempo, os dados podem se perder.
+- **Tamanho:** os dados ficam carregados na memória enquanto o sistema roda. Para dezenas de milhares de pedidos está bem; volumes muito maiores pedem outra arquitetura.
+- **Etapas automáticas sem nova tentativa:** se a API ou a procedure chamada falhar, o pedido se encerra com "Erro de automação" e o administrador vê o motivo em Administração › Protocolos.
+- **Ainda sem uso em produção:** o sistema tem testes automáticos e foi testado com SQLite. PostgreSQL, SQL Server, o login corporativo e o e-mail estão prontos, mas ainda não foram postos à prova em uma empresa de verdade. Comece por um piloto com um processo.
 
 ## Perguntas frequentes
 
