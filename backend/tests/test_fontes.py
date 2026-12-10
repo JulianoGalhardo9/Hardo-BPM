@@ -1,106 +1,121 @@
 """Fontes de dados: integração HTTP e SQL Server (com conexões falsas) e a tela dos admins."""
 
 import json
+import sqlite3
 from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
 
 from app.api import processos
+from app.catalogo.banco import (
+    ErroDaIntegracao,
+    ExecutorBanco,
+    NomeInvalido,
+    montar_url,
+    partes,
+    url_da_variavel,
+)
 from app.catalogo.catalogo import Catalogo
 from app.catalogo.fontes import MASCARA, ObjetoCatalogo
 from app.catalogo.http import ExecutorHttp
-from app.catalogo.sql import Descoberto, ErroDaIntegracao, ExecutorSql, NomeInvalido, citar
 from app.config import Settings
 
-# ---------- SQL Server (conexão falsa: guarda o que seria executado) ----------
-
-
-class _Cursor:
-    def __init__(self, con: "_Conexao") -> None:
-        self.con = con
-        self.description: list[tuple[str]] | None = None
-        self._linhas: list[tuple[Any, ...]] = []
-
-    def execute(self, texto: str, *valores: Any) -> "_Cursor":
-        self.con.executados.append((texto, list(valores)))
-        if self.con.erro:
-            raise RuntimeError(self.con.erro)
-        self.description = [("id",), ("rotulo",)]
-        self._linhas = [(1, "Um"), (2, "Dois")]
-        return self
-
-    def nextset(self) -> bool:
-        return False
-
-    def fetchmany(self, _n: int) -> list[tuple[Any, ...]]:
-        return self._linhas
-
-    def fetchall(self) -> list[tuple[Any, ...]]:
-        return self._linhas
-
-
-class _Conexao:
-    def __init__(self, erro: str | None = None) -> None:
-        self.executados: list[tuple[str, list[Any]]] = []
-        self.erro = erro
-
-    def cursor(self) -> _Cursor:
-        return _Cursor(self)
-
-    def commit(self) -> None:
-        self.executados.append(("COMMIT", []))
-
-    def __enter__(self) -> "_Conexao":
-        return self
-
-    def __exit__(self, *_: Any) -> None:
-        return None
-
+# ---------- bancos de dados ----------
 
 PROC = ObjetoCatalogo(
-    nome="dbo.FIN01_REGISTRA", origem="sql", tipo="acao", parametros=("@protocolo", "@itens")
-)
-VIEW = ObjetoCatalogo(
-    nome="dbo.VW_LOJAS", origem="sql", tipo="lista", objeto="view", colunas=("id", "rotulo")
+    nome="dbo.FIN01_REGISTRA",
+    origem="sql",
+    tipo="acao",
+    parametros=("@protocolo", "@itens"),
+    nome_banco="dbo.FIN01_REGISTRA",
 )
 
 
-def test_nomes_sempre_conferidos_e_entre_colchetes() -> None:
-    assert citar("FIN01_X") == "[dbo].[FIN01_X]"
-    assert citar("rh.Lista") == "[rh].[Lista]"
-    for ruim in ("x; DROP TABLE y", "a.b.c", "x]--", ""):
+def test_nomes_sempre_conferidos() -> None:
+    assert partes("FIN01_X") == (None, "FIN01_X")
+    assert partes("rh.Lista") == ("rh", "Lista")
+    for ruim in ("x; DROP TABLE y", "a.b.c", "x]--", "", "nome com espaço"):
         with pytest.raises(NomeInvalido):
-            citar(ruim)
+            partes(ruim)
 
 
-def test_procedure_com_parametros_e_itens_em_json() -> None:
-    con = _Conexao()
-    sql = ExecutorSql("", 60, conectar=lambda: con)
-    linhas = sql.executar(PROC, {"@protocolo": "510001", "@itens": [{"a": 1}], "@outro": "x"})
-    texto, valores = con.executados[0]
-    assert texto == "SET NOCOUNT ON; EXEC [dbo].[FIN01_REGISTRA] @protocolo = ?, @itens = ?"
-    assert valores == ["510001", json.dumps([{"a": 1}])]  # @outro não é da procedure: não vai
-    assert linhas == [{"id": 1, "rotulo": "Um"}, {"id": 2, "rotulo": "Dois"}]
+def _sql_gerado(url: str, monkeypatch: pytest.MonkeyPatch) -> tuple[ExecutorBanco, list[Any]]:
+    """Executor de um banco qualquer, guardando o SQL em vez de executar (motor de mentira)."""
+    ex = ExecutorBanco(url, 60, motor=create_engine("sqlite://"))
+    enviados: list[Any] = []
+
+    def guardar(sql: str, valores: dict[str, Any]) -> list[Any]:
+        enviados.append((sql, valores))
+        return []
+
+    monkeypatch.setattr(ex, "_rodar", guardar)
+    return ex, enviados
 
 
-def test_view_com_filtros_so_em_colunas_conhecidas() -> None:
-    con = _Conexao()
-    sql = ExecutorSql("", 60, conectar=lambda: con)
-    sql.selecionar(VIEW, [("id", "=", "101"), ("rotulo", "contem", "centro")])
-    texto, valores = con.executados[0]
-    assert texto == "SELECT TOP (500) * FROM [dbo].[VW_LOJAS] WHERE [id] = ? AND [rotulo] LIKE ?"
-    assert valores == ["101", "%centro%"]
-    with pytest.raises(NomeInvalido):
-        sql.selecionar(VIEW, [("id] = 1 OR [x", "=", "1")])
+def test_procedure_e_funcao_do_jeito_de_cada_banco(monkeypatch: pytest.MonkeyPatch) -> None:
+    params = {"@protocolo": "510001", "@itens": [{"a": 1}], "@outro": "x"}
+    ex, enviados = _sql_gerado("mssql+pyodbc://u:s@h/db", monkeypatch)
+    ex.executar(PROC, params)
+    assert enviados[-1] == (
+        'SET NOCOUNT ON; EXEC dbo."FIN01_REGISTRA" @protocolo = :p0, @itens = :p1',
+        {"p0": "510001", "p1": json.dumps([{"a": 1}])},  # @outro não é da procedure: não vai
+    )
+    for url in ("mysql+pymysql://u:s@h/db", "postgresql+psycopg://u:s@h/db"):
+        ex, enviados = _sql_gerado(url, monkeypatch)
+        ex.executar(PROC, {"@itens": []})  # posicional; o que faltar vai como NULL
+        assert enviados[-1] == ('CALL dbo."FIN01_REGISTRA"(:p0, :p1)', {"p0": None, "p1": "[]"})
+    fn = ObjetoCatalogo(
+        nome="erp.public.total", origem="sql", tipo="consulta", objeto="funcao",
+        parametros=("@cliente",), nome_banco="public.total", escalar=True,
+    )  # fmt: skip
+    ex, enviados = _sql_gerado("oracle+oracledb://u:s@h/?service_name=x", monkeypatch)
+    ex.funcao(fn, {"@cliente": 7})
+    assert enviados[-1] == ("SELECT public.total(:p0) AS valor FROM dual", {"p0": 7})
+    ex, enviados = _sql_gerado("postgresql+psycopg://u:s@h/db", monkeypatch)
+    ex.funcao(replace(fn, escalar=False), {"@cliente": 7})
+    assert enviados[-1] == ("SELECT * FROM public.total(:p0)", {"p0": 7})
 
 
-def test_erro_do_banco_vira_erro_da_integracao() -> None:
-    sql = ExecutorSql("", 60, conectar=lambda: _Conexao(erro="Msg 50000: recusado"))
-    with pytest.raises(ErroDaIntegracao, match="recusado"):
-        sql.executar(PROC, {"@protocolo": "1"})
+def test_variavel_antiga_do_sql_server_continua_valendo() -> None:
+    url = url_da_variavel("DRIVER={ODBC Driver 18 for SQL Server};SERVER=srv;DATABASE=db")
+    assert url.drivername == "mssql+pyodbc" and "odbc_connect" in url.query
+    assert url_da_variavel("postgresql+psycopg://u:s@h/db").drivername == "postgresql+psycopg"
+
+
+def test_url_montada_pelos_campos_da_tela() -> None:
+    url = montar_url("postgresql", "db.empresa", None, "erp", "leitor", "s3nh@:/", {})
+    assert (url.drivername, url.host, url.port, url.database) == (
+        "postgresql+psycopg", "db.empresa", 5432, "erp"
+    )  # fmt: skip
+    assert url.password == "s3nh@:/"  # caracteres especiais sem quebrar a URL
+    assert montar_url("mssql", "srv", None, "db", "u", "s").query["driver"] == (
+        "ODBC Driver 18 for SQL Server"
+    )
+    with pytest.raises(ValueError):
+        montar_url("access", "", None, "", "", "")
+
+
+@pytest.fixture
+def banco_sqlite(tmp_path: Path) -> Path:
+    """Um banco SQLite da "empresa", de verdade, com uma tabela e uma view."""
+    arquivo = tmp_path / "empresa.db"
+    con = sqlite3.connect(arquivo)
+    con.executescript(
+        "CREATE TABLE clientes (id INTEGER PRIMARY KEY, nome TEXT, cidade TEXT);"
+        "INSERT INTO clientes VALUES (1, 'Ana', 'Recife'), (2, 'Bruno', 'Natal'),"
+        " (3, 'Carla', 'Recife');"
+        "CREATE VIEW clientes_recife AS SELECT id, nome FROM clientes WHERE cidade = 'Recife';"
+        'CREATE TABLE "com espaço" (x INTEGER);'
+    )
+    con.commit()
+    con.close()
+    return arquivo
 
 
 # ---------- HTTP (transporte falso) ----------
@@ -165,10 +180,10 @@ def test_catalogo_sem_exemplos_so_tem_o_que_o_admin_liberou() -> None:
     assert cat.ler("erp.colaboradores", "proc", {"@filial": "101"}) == [{"id": "1"}]
 
 
-def test_procedure_do_banco_sem_integracao_configurada() -> None:
+def test_banco_sem_conexao_configurada() -> None:
     cat = Catalogo(Settings(_env_file=None), com_exemplos=False)
     cat.fontes.gravar(PROC, "admin")
-    with pytest.raises(Exception, match="SQL Server"):
+    with pytest.raises(Exception, match="não está configurada"):
         cat.executar("dbo.FIN01_REGISTRA", {"@protocolo": "1"})
 
 
@@ -208,7 +223,7 @@ def test_cadastrar_http_mascara_o_segredo_e_testa(admin: TestClient) -> None:
     t = admin.post("/api/admin/fontes/erp.colaboradores/testar", json={"parametros": {"filial": 1}})
     assert t.json() == {"linhas": [{"id": "C1", "rotulo": "Ana"}], "total": 1}
     fontes = admin.get("/api/admin/fontes").json()
-    assert fontes["sql_configurado"] is False
+    assert fontes["conexoes"] == []  # nenhuma conexão de banco cadastrada
     origens = {o["nome"]: o["origem"] for o in fontes["objetos"]}
     assert origens["erp.colaboradores"] == "http" and origens["TI01_LISTA_FILIAIS"] == "exemplo"
 
@@ -228,35 +243,71 @@ def test_fonte_em_uso_nao_e_desligada_nem_apagada(admin: TestClient) -> None:
     assert admin.delete("/api/admin/fontes/FIN01_REGISTRA_REEMBOLSO").status_code == 409
 
 
-def test_sql_sem_integracao_e_com_integracao(admin: TestClient) -> None:
-    r = admin.get("/api/admin/fontes/sql/descobrir")
-    assert r.status_code == 409 and "BPM_INTEGRACAO_SQL" in r.json()["detail"]
+def test_banco_de_verdade_do_cadastro_ate_o_formulario(
+    admin: TestClient, banco_sqlite: Path
+) -> None:
+    url = "/api/admin/fontes"
+    conexao = {"nome": "crm", "tipo": "sqlite", "banco": str(banco_sqlite)}
+    assert admin.put(f"{url}/conexoes", json={**conexao, "nome": "CRM ruim!"}).status_code == 422
+    r = admin.put(f"{url}/conexoes", json=conexao)
+    assert r.status_code == 200 and r.json()["tipo_nome"] == "SQLite (arquivo)"
+    assert admin.post(f"{url}/conexoes/testar?conexao=crm").json() == {"resultado": "Conectou."}
 
-    class _Falso(ExecutorSql):
-        def descobrir(self) -> list[Descoberto]:
-            return [Descoberto("dbo.VW_LOJAS", "view", (), ("id", "rotulo"))]
+    achados = {d["nome"]: d for d in admin.get(f"{url}/sql/descobrir?conexao=crm").json()}
+    assert set(achados) == {"clientes", "clientes_recife"}  # o nome com espaço fica de fora
+    assert achados["clientes"]["colunas"] == ["id", "nome", "cidade"]
+    assert achados["clientes_recife"]["objeto"] == "view"
 
-    processos._catalogo.sql = _Falso("", 60, conectar=lambda: _Conexao())
-    achados = admin.get("/api/admin/fontes/sql/descobrir").json()
-    assert achados == [
-        {
-            "nome": "dbo.VW_LOJAS",
-            "objeto": "view",
-            "parametros": [],
-            "colunas": ["id", "rotulo"],
-            "liberado": False,
-        }
-    ]
-    acao = {"nome": "dbo.VW_LOJAS", "tipo": "acao"}
-    assert admin.post("/api/admin/fontes/sql", json=acao).status_code == 422
-    r = admin.post("/api/admin/fontes/sql", json={"nome": "dbo.VW_LOJAS", "tipo": "lista"})
-    assert r.status_code == 201 and r.json()["colunas"] == ["id", "rotulo"]
-    assert (
-        admin.post("/api/admin/fontes/sql", json={"nome": "dbo.NAO", "tipo": "lista"}).status_code
-        == 404
-    )
-    t = admin.post("/api/admin/fontes/dbo.VW_LOJAS/testar", json={})
-    assert t.json()["total"] == 2
+    acao = {"nome": "clientes", "conexao": "crm", "tipo": "acao"}
+    assert admin.post(f"{url}/sql", json=acao).status_code == 422  # tabela não é ação
+    r = admin.post(f"{url}/sql", json={**acao, "tipo": "lista"})
+    assert r.status_code == 201 and r.json()["nome"] == "crm.clientes"
+    assert r.json()["conexao"] == "crm"
+
+    t = admin.post(f"{url}/crm.clientes/testar", json={}).json()
+    assert t["total"] == 3 and t["linhas"][0] == {"id": 1, "nome": "Ana", "cidade": "Recife"}
+    filtrado = processos._catalogo.ler("crm.clientes", "tabela", {}, [("cidade", "=", "Natal")])
+    assert filtrado == [{"id": 2, "nome": "Bruno", "cidade": "Natal"}]
+    contem = processos._catalogo.ler("crm.clientes", "tabela", {}, [("nome", "contem", "ar")])
+    assert [x["nome"] for x in contem] == ["Carla"]
+    with pytest.raises(NomeInvalido):  # coluna que o objeto não tem
+        processos._catalogo._banco(processos._catalogo.fontes.obter("crm.clientes")).selecionar(  # type: ignore[arg-type]
+            processos._catalogo.fontes.obter("crm.clientes"),  # type: ignore[arg-type]
+            [("cidade; DROP TABLE clientes", "=", "x")],
+        )
+
+    # conexão com objetos liberados não sai; a senha nunca volta para a tela
+    assert admin.delete(f"{url}/conexoes/crm").status_code == 409
+    lista = admin.get(url).json()
+    assert [c["nome"] for c in lista["conexoes"]] == ["crm"]
+    assert {t["id"] for t in lista["tipos_banco"]} == {
+        "postgresql", "mysql", "mssql", "oracle", "sqlite"
+    }  # fmt: skip
+
+
+def test_senha_da_conexao_fica_guardada_e_mascarada(admin: TestClient) -> None:
+    url = "/api/admin/fontes/conexoes"
+    erp = {
+        "nome": "erp", "tipo": "postgresql", "servidor": "db.empresa", "banco": "erp",
+        "usuario": "leitor", "senha": "segredo-do-banco",
+    }  # fmt: skip
+    assert admin.put(url, json={**erp, "servidor": ""}).status_code == 422
+    r = admin.put(url, json=erp)
+    assert r.json()["senha"] == MASCARA and "segredo" not in r.text
+    admin.put(url, json={**erp, "senha": MASCARA, "porta": 6432})  # editar sem redigitar
+    guardada = processos._catalogo.fontes.conexao("erp")
+    assert guardada is not None and guardada.senha == "segredo-do-banco"
+    assert guardada.porta == 6432
+    assert admin.delete(f"{url}/erp").status_code == 204
+
+
+def test_conexao_que_nao_conecta(admin: TestClient, tmp_path: Path) -> None:
+    url = "/api/admin/fontes/conexoes"
+    pasta = tmp_path / "nao-existe" / "x.db"
+    admin.put(url, json={"nome": "ruim", "tipo": "sqlite", "banco": str(pasta)})
+    r = admin.post(f"{url}/testar?conexao=ruim")
+    assert r.status_code == 502 and "Não conectou" in r.json()["detail"]
+    assert admin.post(f"{url}/testar?conexao=nao_cadastrada").status_code == 404
 
 
 def test_so_admin_mexe_nas_fontes(cliente: TestClient) -> None:

@@ -10,8 +10,8 @@ from typing import Any
 
 import httpx
 
+from app.catalogo.banco import ErroDaIntegracao
 from app.catalogo.fontes import ObjetoCatalogo
-from app.catalogo.sql import ErroDaIntegracao
 
 Linha = dict[str, Any]
 

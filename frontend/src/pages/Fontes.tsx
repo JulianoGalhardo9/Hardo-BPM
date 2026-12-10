@@ -1,7 +1,8 @@
-import { Database, Globe, LoaderCircle, Pencil, Play, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Database, Globe, LoaderCircle, Pencil, Play, PlugZap, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  api, type Fonte, type FonteHttpEntrada, type Fontes as DadosFontes, type ObjetoDescoberto, type UsoFonte,
+  api, type ConexaoBanco, type Fonte, type FonteHttpEntrada, type Fontes as DadosFontes, type ObjetoDescoberto,
+  type TipoBanco, type UsoFonte,
 } from "@/api";
 import { Badge, Card, Checkbox, Input, Label, Skeleton, Textarea } from "@/components/ui/basicos";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,7 @@ const USOS: { valor: UsoFonte; rotulo: string; ajuda: string }[] = [
   { valor: "responsavel", rotulo: "Responsável", ajuda: "Devolve os logins de quem faz a etapa" },
 ];
 const rotuloUso = (u: string) => USOS.find((x) => x.valor === u)?.rotulo ?? u;
-const ORIGEM: Record<Fonte["origem"], string> = { sql: "SQL Server", http: "API (HTTP)", exemplo: "Exemplo" };
+const ORIGEM: Record<Fonte["origem"], string> = { sql: "Banco de dados", http: "API (HTTP)", exemplo: "Exemplo" };
 
 type Aba = "liberadas" | "sql" | "http";
 
@@ -61,7 +62,7 @@ export default function Fontes() {
 
       <Segmentado<Aba> rotulo="Fontes" valor={aba} aoMudar={setAba} opcoes={[
         { valor: "liberadas", rotulo: "Liberadas", contagem: dados?.objetos.length },
-        { valor: "sql", rotulo: <span className="inline-flex items-center gap-1.5"><Database className="size-4" /> SQL Server</span> },
+        { valor: "sql", rotulo: <span className="inline-flex items-center gap-1.5"><Database className="size-4" /> Bancos de dados</span> },
         { valor: "http", rotulo: <span className="inline-flex items-center gap-1.5"><Globe className="size-4" /> APIs (HTTP)</span> },
       ]} />
 
@@ -72,7 +73,7 @@ export default function Fontes() {
             <Input aria-label="Buscar fonte" placeholder="Buscar pelo nome" className="pl-9" value={busca} onChange={(e) => setBusca(e.target.value)} />
           </div>
           {!dados ? <Skeleton className="h-40" /> : visiveis.length === 0 ? (
-            <Card className="p-8 text-center text-sm text-muted-foreground">Nenhuma fonte liberada ainda. Use as abas SQL Server ou APIs.</Card>
+            <Card className="p-8 text-center text-sm text-muted-foreground">Nenhuma fonte liberada ainda. Use as abas Bancos de dados ou APIs.</Card>
           ) : (
             <div className="flex flex-col gap-2">
               {visiveis.map((o) => (
@@ -82,7 +83,7 @@ export default function Fontes() {
                       <span className="font-mono text-sm font-semibold break-all">{o.nome}</span>
                       <Badge variant="outline">{ORIGEM[o.origem]}</Badge>
                       <Badge variant="taffy">{rotuloUso(o.tipo)}</Badge>
-                      {o.origem === "sql" && <Badge variant="outline">{o.objeto}</Badge>}
+                      {o.origem === "sql" && <Badge variant="outline">{o.objeto}{o.conexao ? ` · ${o.conexao}` : ""}</Badge>}
                       {!o.habilitado && <Badge variant="aviso">Desligada</Badge>}
                     </div>
                     {o.descricao && <p className="text-sm text-muted-foreground">{o.descricao}</p>}
@@ -125,7 +126,7 @@ export default function Fontes() {
         </>
       )}
 
-      {aba === "sql" && dados && <AbaSql configurado={dados.sql_configurado} aoLiberar={carregar} />}
+      {aba === "sql" && dados && <AbaBancos dados={dados} aoMudar={carregar} />}
 
       {aba === "http" && (
         <Card className="flex flex-col gap-4 p-6">
@@ -151,40 +152,99 @@ export default function Fontes() {
   );
 }
 
-function AbaSql({ configurado, aoLiberar }: { configurado: boolean; aoLiberar: () => Promise<unknown> }) {
+function AbaBancos({ dados, aoMudar }: { dados: DadosFontes; aoMudar: () => Promise<unknown> }) {
+  const [editando, setEditando] = useState<ConexaoBanco | null>(null);
+  const [aberta, setAberta] = useState<string | null>(dados.conexoes[0]?.nome ?? null);
+  const nova = (): ConexaoBanco => ({
+    nome: "", tipo: "postgresql", tipo_nome: "", servidor: "", porta: null, banco: "", usuario: "", senha: "",
+    opcoes: {}, principal: false, objetos: 0,
+  });
+  const testar = async (c: ConexaoBanco) => {
+    try {
+      toast.success((await api.testarConexao(c.nome)).resultado);
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+  const remover = async (c: ConexaoBanco) => {
+    if (!window.confirm(`Remover a conexão ${c.nome}?`)) return;
+    try {
+      await api.removerConexao(c.nome);
+      toast.success("Conexão removida.");
+      await aoMudar();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-4">
+      <Card className="flex flex-col gap-3 p-5 text-sm">
+        <p className="text-muted-foreground">
+          Ligue o Hardo BPM aos bancos de dados da empresa: <strong>PostgreSQL, MySQL/MariaDB, SQL Server, Oracle ou SQLite</strong>.
+          Depois de conectar, leia os objetos do banco e libere só o que os processos podem usar. Use um usuário de banco com
+          permissão só de leitura e de executar as procedures liberadas: o Hardo BPM nunca altera tabelas nem procedures.
+        </p>
+        <div><Button onClick={() => setEditando(nova())}><Plus /> Nova conexão</Button></div>
+      </Card>
+      {dados.conexoes.length === 0 && (
+        <Card className="p-8 text-center text-sm text-muted-foreground">Nenhum banco conectado ainda.</Card>
+      )}
+      {dados.conexoes.map((c) => (
+        <Card key={c.nome || "principal"} className="flex flex-col gap-3 p-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Database className="size-4 text-muted-foreground" />
+            <span className="font-semibold">{c.principal ? "Principal (configurada no servidor)" : c.nome}</span>
+            <Badge variant="outline">{c.tipo_nome}</Badge>
+            {!c.principal && <span className="text-xs text-muted-foreground">{c.tipo === "sqlite" ? c.banco : `${c.servidor}${c.porta ? `:${c.porta}` : ""} / ${c.banco}`}</span>}
+            <span className="text-xs text-muted-foreground">· {c.objetos} objeto(s) liberado(s)</span>
+            <span className="ml-auto flex flex-wrap gap-1.5">
+              <Button size="sm" variant="outline" onClick={() => void testar(c)}><PlugZap /> Testar conexão</Button>
+              <Button size="sm" variant={aberta === c.nome ? "default" : "outline"} onClick={() => setAberta(aberta === c.nome ? null : c.nome)}>
+                <Search /> Objetos do banco
+              </Button>
+              {!c.principal && (
+                <>
+                  <Button size="sm" variant="ghost" aria-label={`Editar ${c.nome}`} onClick={() => setEditando(c)}><Pencil /></Button>
+                  <Button size="sm" variant="ghost" aria-label={`Remover ${c.nome}`} className="text-destructive" onClick={() => void remover(c)}><Trash2 /></Button>
+                </>
+              )}
+            </span>
+          </div>
+          {aberta === c.nome && <ObjetosDoBanco conexao={c.nome} aoLiberar={aoMudar} />}
+        </Card>
+      ))}
+      {editando && (
+        <DialogoConexao inicial={editando} tipos={dados.tipos_banco} aoFechar={() => setEditando(null)}
+          aoSalvar={async (c) => { await api.gravarConexao(c); toast.success("Conexão gravada."); setEditando(null); setAberta(c.nome); await aoMudar(); }} />
+      )}
+    </div>
+  );
+}
+
+function ObjetosDoBanco({ conexao, aoLiberar }: { conexao: string; aoLiberar: () => Promise<unknown> }) {
   const [objetos, setObjetos] = useState<ObjetoDescoberto[] | null>(null);
   const [lendo, setLendo] = useState(false);
   const [busca, setBusca] = useState("");
   const [liberando, setLiberando] = useState<ObjetoDescoberto | null>(null);
-
-  if (!configurado) {
-    return (
-      <Card className="flex flex-col gap-2 p-6 text-sm">
-        <p className="font-medium">A integração com o SQL Server não está ligada.</p>
-        <p className="text-muted-foreground">
-          Para usar procedures, views, tabelas e funções do banco da empresa, preencha a variável <code>BPM_INTEGRACAO_SQL</code> com a
-          string de conexão ODBC e reinicie o sistema. Use um login de banco só com permissão de executar as procedures e ler o que for
-          liberado: o Hardo BPM nunca altera procedures nem tabelas.
-        </p>
-      </Card>
-    );
-  }
   const ler = async () => {
     setLendo(true);
     try {
-      setObjetos(await api.descobrirSql());
+      setObjetos(await api.descobrirSql(conexao));
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
       setLendo(false);
     }
   };
+  useEffect(() => { void ler(); }, [conexao]); // eslint-disable-line react-hooks/exhaustive-deps
   const t = busca.trim().toLowerCase();
   const visiveis = (objetos ?? []).filter((o) => !t || o.nome.toLowerCase().includes(t)).slice(0, 200);
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-2 border-t pt-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={() => void ler()} disabled={lendo}>{lendo ? <LoaderCircle className="animate-spin" /> : <RefreshCw />} Ler objetos do banco</Button>
+        <Button size="sm" variant="ghost" onClick={() => void ler()} disabled={lendo}>
+          {lendo ? <LoaderCircle className="animate-spin" /> : <RefreshCw />} Ler de novo
+        </Button>
         {objetos && (
           <div className="relative min-w-60 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -192,17 +252,20 @@ function AbaSql({ configurado, aoLiberar }: { configurado: boolean; aoLiberar: (
           </div>
         )}
       </div>
+      {objetos?.length === 0 && <p className="text-sm text-muted-foreground">O banco não tem objetos que o usuário da conexão consiga ver.</p>}
       {visiveis.map((o) => (
-        <Card key={o.nome} className="flex flex-wrap items-center gap-3 p-3">
+        <div key={o.nome} className="flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 transition-colors hover:bg-muted/40">
           <span className="font-mono text-sm break-all">{o.nome}</span>
           <Badge variant="outline">{o.objeto}</Badge>
-          <span className="flex-1 truncate text-xs text-muted-foreground">{o.parametros.join(", ")}</span>
+          <span className="flex-1 truncate text-xs text-muted-foreground">
+            {o.parametros.length ? `recebe ${o.parametros.join(", ")}` : o.colunas.slice(0, 6).join(", ")}
+          </span>
           {o.liberado ? <Badge variant="sucesso">Liberado</Badge> : <Button size="sm" variant="outline" onClick={() => setLiberando(o)}><Plus /> Liberar</Button>}
-        </Card>
+        </div>
       ))}
       {liberando && (
         <DialogoLiberar objeto={liberando} aoFechar={() => setLiberando(null)} aoLiberar={async (uso, descricao) => {
-          await api.liberarSql(liberando.nome, uso, descricao);
+          await api.liberarSql(conexao, liberando.nome, uso, descricao);
           toast.success(`${liberando.nome} liberado.`);
           setObjetos((l) => l?.map((x) => (x.nome === liberando.nome ? { ...x, liberado: true } : x)) ?? null);
           setLiberando(null);
@@ -210,6 +273,100 @@ function AbaSql({ configurado, aoLiberar }: { configurado: boolean; aoLiberar: (
         }} />
       )}
     </div>
+  );
+}
+
+function DialogoConexao({ inicial, tipos, aoFechar, aoSalvar }: {
+  inicial: ConexaoBanco; tipos: DadosFontes["tipos_banco"]; aoFechar: () => void;
+  aoSalvar: (c: Omit<ConexaoBanco, "tipo_nome" | "principal" | "objetos">) => Promise<void>;
+}) {
+  const nova = !inicial.nome;
+  const [c, setC] = useState(inicial);
+  const [opcoes, setOpcoes] = useState(Object.entries(inicial.opcoes).map(([k, v]) => `${k}=${v}`).join("\n"));
+  const [salvando, setSalvando] = useState(false);
+  const mudar = (parte: Partial<ConexaoBanco>) => setC((x) => ({ ...x, ...parte }));
+  const sqlite = c.tipo === "sqlite";
+  const portaPadrao = tipos.find((t) => t.id === c.tipo)?.porta;
+  const enviar = async (e: FormEvent) => {
+    e.preventDefault();
+    setSalvando(true);
+    const extra: Record<string, string> = {};
+    for (const linha of opcoes.split("\n")) {
+      const i = linha.indexOf("=");
+      if (i > 0) extra[linha.slice(0, i).trim()] = linha.slice(i + 1).trim();
+    }
+    try {
+      await aoSalvar({ nome: c.nome, tipo: c.tipo, servidor: c.servidor, porta: c.porta, banco: c.banco, usuario: c.usuario, senha: c.senha, opcoes: extra });
+    } catch (err) {
+      toast.error((err as Error).message);
+      setSalvando(false);
+    }
+  };
+  return (
+    <Dialog open onOpenChange={(a) => !a && aoFechar()}>
+      <DialogContent titulo={nova ? "Nova conexão de banco" : `Editar ${inicial.nome}`} className="max-w-xl">
+        <form onSubmit={enviar} className="flex flex-col gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="con-nome">Nome da conexão</Label>
+              <Input id="con-nome" required disabled={!nova} placeholder="ex.: erp" value={c.nome}
+                onChange={(e) => mudar({ nome: e.target.value.toLowerCase() })} aria-describedby="con-nome-ajuda" />
+              <p id="con-nome-ajuda" className="text-xs text-muted-foreground">Curto, minúsculo: vira o começo do nome dos objetos (erp.clientes).</p>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label>Tipo de banco</Label>
+              <Select value={c.tipo} onValueChange={(v) => mudar({ tipo: v as TipoBanco })}>
+                <SelectTrigger aria-label="Tipo de banco"><SelectValue /></SelectTrigger>
+                <SelectContent>{tipos.map((t) => <SelectItem key={t.id} value={t.id}>{t.nome}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+          </div>
+          {sqlite ? (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="con-arquivo">Caminho do arquivo no servidor</Label>
+              <Input id="con-arquivo" required placeholder="/dados/empresa.db" value={c.banco} onChange={(e) => mudar({ banco: e.target.value })} />
+            </div>
+          ) : (
+            <>
+              <div className="grid gap-4 sm:grid-cols-[1fr_110px]">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="con-servidor">Servidor</Label>
+                  <Input id="con-servidor" required placeholder="db.empresa.local" value={c.servidor} onChange={(e) => mudar({ servidor: e.target.value })} />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="con-porta">Porta</Label>
+                  <Input id="con-porta" type="number" min={1} max={65535} placeholder={portaPadrao ? String(portaPadrao) : ""}
+                    value={c.porta ?? ""} onChange={(e) => mudar({ porta: e.target.value ? Number(e.target.value) : null })} />
+                </div>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="con-banco">{c.tipo === "oracle" ? "Serviço (service name)" : "Nome do banco"}</Label>
+                <Input id="con-banco" required value={c.banco} onChange={(e) => mudar({ banco: e.target.value })} />
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="con-usuario">Usuário</Label>
+                  <Input id="con-usuario" autoComplete="off" value={c.usuario} onChange={(e) => mudar({ usuario: e.target.value })} />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="con-senha">Senha</Label>
+                  <Input id="con-senha" type="password" autoComplete="new-password" value={c.senha} onChange={(e) => mudar({ senha: e.target.value })} />
+                </div>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="con-opcoes">Opções extras (opcional, uma por linha)</Label>
+                <Textarea id="con-opcoes" rows={2} placeholder={c.tipo === "mssql" ? "TrustServerCertificate=yes" : "sslmode=require"}
+                  value={opcoes} onChange={(e) => setOpcoes(e.target.value)} />
+              </div>
+            </>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={aoFechar}>Cancelar</Button>
+            <Button type="submit" disabled={salvando}>{salvando && <LoaderCircle className="animate-spin" />} Salvar</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

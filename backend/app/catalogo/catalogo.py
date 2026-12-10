@@ -2,7 +2,8 @@
 
 Junta três origens, com a mesma interface:
 - os exemplos simulados (só quando os exemplos estão ligados; nada sai da máquina);
-- os objetos do SQL Server liberados em Fontes de dados (`sql.py`);
+- os objetos dos bancos de dados da empresa liberados em Fontes de dados (`banco.py`): a conexão
+  principal (`BPM_INTEGRACAO_SQL`) e as cadastradas na tela;
 - as chamadas HTTP cadastradas em Fontes de dados (`http.py`).
 
 Um objeto de Fontes de dados com o mesmo nome de um exemplo vale no lugar dele.
@@ -11,7 +12,8 @@ Um objeto de Fontes de dados com o mesmo nome de um exemplo vale no lugar dele.
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
-from app.catalogo.fontes import FontesDados, ObjetoCatalogo
+from app.catalogo.banco import ExecutorBanco, montar_url, url_da_variavel
+from app.catalogo.fontes import CONEXAO_PRINCIPAL, Conexao, FontesDados, ObjetoCatalogo
 from app.catalogo.http import ExecutorHttp
 from app.catalogo.simulado import (
     PROCEDURES,
@@ -20,7 +22,6 @@ from app.catalogo.simulado import (
     ProcedureNaoLiberada,
     ProcedureSimulada,
 )
-from app.catalogo.sql import ExecutorSql
 from app.config import Settings
 
 Linha = dict[str, Any]
@@ -62,19 +63,49 @@ class Catalogo:
         self,
         settings: Settings,
         com_exemplos: bool = True,
-        sql: ExecutorSql | None = None,
+        principal: ExecutorBanco | None = None,
         http: ExecutorHttp | None = None,
     ) -> None:
         self.fontes = FontesDados()
         self._simulado = CatalogoSimulado()
         self._exemplos: dict[str, ProcedureSimulada] = dict(PROCEDURES) if com_exemplos else {}
-        conexao = settings.integracao_sql
-        self.sql = sql or (
-            ExecutorSql(conexao.get_secret_value(), settings.integracao_tempo_limite)
-            if conexao
+        self._tempo = settings.integracao_tempo_limite
+        variavel = settings.integracao_sql
+        self.principal = principal or (
+            ExecutorBanco(url_da_variavel(variavel.get_secret_value()), self._tempo)
+            if variavel
             else None
         )
-        self.http = http or ExecutorHttp(settings.integracao_tempo_limite)
+        self.http = http or ExecutorHttp(self._tempo)
+        # uma ligação por conexão cadastrada (refeita quando o admin muda a conexão)
+        self._executores: dict[str, tuple[object, ExecutorBanco]] = {}
+
+    # ---------- conexões de banco ----------
+
+    def executor_de(self, c: Conexao) -> ExecutorBanco:
+        url = montar_url(c.tipo, c.servidor, c.porta, c.banco, c.usuario, c.senha, c.opcoes)
+        return ExecutorBanco(url, self._tempo)
+
+    def executor(self, conexao: str) -> ExecutorBanco | None:
+        if conexao == CONEXAO_PRINCIPAL:
+            return self.principal
+        c = self.fontes.conexao(conexao)
+        if c is None:
+            return None
+        guardado = self._executores.get(conexao)
+        if guardado is None or guardado[0] != c.atualizado_em:
+            if guardado:
+                guardado[1].fechar()
+            guardado = (c.atualizado_em, self.executor_de(c))
+            self._executores[conexao] = guardado
+        return guardado[1]
+
+    def _banco(self, obj: ObjetoCatalogo) -> ExecutorBanco:
+        ex = self.executor(obj.conexao)
+        if ex is None:
+            qual = obj.conexao or "principal (BPM_INTEGRACAO_SQL)"
+            raise ProcedureNaoLiberada(f"{obj.nome}: a conexão {qual} não está configurada")
+        return ex
 
     # ---------- o que existe ----------
 
@@ -111,13 +142,12 @@ class Catalogo:
             raise ProcedureNaoLiberada(f"{nome}: parâmetros desconhecidos {sorted(desconhecidos)}")
         if obj.origem == "http":
             return self.http.chamar(obj, parametros)
-        if self.sql is None:
-            raise ProcedureNaoLiberada(f"{nome}: a integração com o SQL Server não está ligada")
+        banco = self._banco(obj)
         if obj.objeto == "funcao":
-            return self.sql.funcao(obj, parametros)
+            return banco.funcao(obj, parametros)
         if obj.objeto in ("view", "tabela"):
-            return self.sql.selecionar(obj, ())
-        return self.sql.executar(obj, parametros)
+            return banco.selecionar(obj, ())
+        return banco.executar(obj, parametros)
 
     def ler(
         self,
@@ -138,9 +168,7 @@ class Catalogo:
             for coluna, _op, _v in filtros:
                 if coluna not in obj.colunas:
                     raise ProcedureNaoLiberada(f"{nome}: coluna desconhecida {coluna}")
-            if self.sql is None:
-                raise ProcedureNaoLiberada(f"{nome}: a integração com o SQL Server não está ligada")
-            return self.sql.selecionar(obj, filtros)
+            return self._banco(obj).selecionar(obj, filtros)
         return self.executar(nome, parametros)
 
     def listar(self, nome: str, parametros: Mapping[str, Any]) -> list[Linha]:

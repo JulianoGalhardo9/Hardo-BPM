@@ -143,7 +143,7 @@ Para usar de verdade, o sistema roda num servidor da empresa (Windows ou Linux),
 | **[Node.js](https://nodejs.org/)** (versão LTS) | Preparar as telas (só na instalação e nas atualizações) | Sim |
 | **Um endereço com HTTPS** (certificado) na frente do sistema, pelo IIS, nginx, Caddy ou o que a TI já usa | Proteger as senhas e o login: sem HTTPS, o login não funciona fora da rede de teste | Sim |
 | **Um banco de dados:** SQLite (já vem, nada a instalar), PostgreSQL 13+ ou SQL Server 2017+ | Guardar usuários, processos, pedidos e anexos | Sim (o SQLite é o padrão) |
-| **[ODBC Driver 18 for SQL Server](https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server)** | Só se o banco do sistema for SQL Server ou se for ligar ao SQL Server da empresa | Depende |
+| **[ODBC Driver 18 for SQL Server](https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server)** | Só se o banco do sistema for SQL Server ou se for ligar a um SQL Server da empresa (os drivers de PostgreSQL, MySQL e Oracle já vêm junto) | Depende |
 | **Uma rotina de backup** do banco (do arquivo `backend/dados/hardo.db`, no caso do SQLite) | Não perder os dados se o servidor tiver problema | Sim |
 | **Um servidor de e-mail (SMTP)** | Avisar as pessoas por e-mail | Não |
 | **Login corporativo com OIDC** (Google Workspace, Microsoft Entra ID, Okta, Keycloak) | Entrar com a conta da empresa, sem senha própria do sistema | Não |
@@ -212,7 +212,7 @@ Se a empresa usa Google Workspace, Microsoft 365 (Entra ID), Okta, Keycloak ou o
 Em **Administração › Fontes de dados**, o administrador escolhe o que os processos podem usar para preencher listas do formulário, buscar dados e fazer etapas automáticas:
 
 - **APIs (HTTP):** qualquer sistema com uma API (ERP, RH, CRM). Basta cadastrar o endereço, os parâmetros e o que a resposta traz.
-- **SQL Server:** procedures, views, tabelas e funções do banco da empresa. Preencha `BPM_INTEGRACAO_SQL` com a conexão e libere na tela só o que os processos podem usar. O Hardo BPM nunca altera procedures nem tabelas da empresa.
+- **Bancos de dados:** PostgreSQL, MySQL/MariaDB, SQL Server, Oracle ou SQLite, quantos a empresa tiver. Na aba **Bancos de dados**, cadastre a conexão (servidor, banco, usuário e senha), clique em **Testar conexão**, veja os objetos do banco (tabelas, views, procedures e funções) e libere só o que os processos podem usar. Use um usuário de banco só com permissão de leitura e de executar as procedures liberadas: o Hardo BPM nunca altera tabelas nem procedures da empresa.
 
 ### Opcional: e-mails
 

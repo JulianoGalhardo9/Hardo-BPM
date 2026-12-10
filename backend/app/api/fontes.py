@@ -1,7 +1,8 @@
 """Administração › Fontes de dados: o que os processos podem ler e executar.
 
-- SQL Server: a tela lista os objetos do banco da empresa (só leitura dos metadados) e o admin
-  libera os que os processos podem usar; parâmetros e colunas vêm sempre do banco.
+- Bancos de dados: o admin cadastra as conexões (PostgreSQL, MySQL/MariaDB, SQL Server, Oracle,
+  SQLite); a tela lista os objetos do banco (só leitura dos metadados) e o admin libera os que os
+  processos podem usar. Parâmetros e colunas vêm sempre do banco.
 - HTTP: o admin cadastra a chamada (URL, método, cabeçalhos, parâmetros e colunas).
 """
 
@@ -12,24 +13,34 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import UsuarioLogado, usuario_dev
 from app.api.processos import CatalogoDep, RepoDep
+from app.catalogo.banco import (
+    TIPOS_BANCO,
+    Descoberto,
+    ErroDaIntegracao,
+    ExecutorBanco,
+    NomeInvalido,
+    partes,
+)
 from app.catalogo.fontes import (
+    CONEXAO_PRINCIPAL,
     MASCARA,
     NOME_HTTP,
+    Conexao,
     ObjetoCatalogo,
     RegraFonteViolada,
 )
 from app.catalogo.simulado import ProcedureNaoLiberada
-from app.catalogo.sql import Descoberto, ErroDaIntegracao, NomeInvalido, citar
 from app.construtor.pacote import objetos_usados
 
 router = APIRouter(prefix="/api/admin/fontes", tags=["fontes de dados"])
 DevDep = Annotated[UsuarioLogado, Depends(usuario_dev)]
 TipoUso = Literal["lista", "consulta", "acao", "responsavel"]
+TipoBanco = Literal["postgresql", "mysql", "mssql", "oracle", "sqlite"]
 
 
 class FonteSaida(BaseModel):
     nome: str
-    origem: str  # sql, http ou exemplo
+    origem: str  # sql (banco de dados), http ou exemplo
     tipo: str
     objeto: str
     descricao: str
@@ -37,6 +48,7 @@ class FonteSaida(BaseModel):
     colunas: list[str]
     habilitado: bool
     em_uso: list[str] = []  # códigos dos processos que usam
+    conexao: str = ""  # banco: de qual conexão ("" = a principal, da variável)
     metodo: str = ""
     url: str = ""
     cabecalhos: dict[str, str] = {}  # valores sempre mascarados
@@ -44,9 +56,41 @@ class FonteSaida(BaseModel):
     atualizado_por: str | None = None
 
 
+class ConexaoSaida(BaseModel):
+    nome: str
+    tipo: str
+    tipo_nome: str
+    servidor: str = ""
+    porta: int | None = None
+    banco: str = ""
+    usuario: str = ""
+    senha: str = ""  # sempre mascarada
+    opcoes: dict[str, str] = {}
+    principal: bool = False  # a da variável BPM_INTEGRACAO_SQL (não se edita pela tela)
+    objetos: int = 0  # quantos objetos liberados dela
+
+
+class TipoBancoSaida(BaseModel):
+    id: str
+    nome: str
+    porta: int | None
+
+
 class Fontes(BaseModel):
-    sql_configurado: bool
+    conexoes: list[ConexaoSaida]
+    tipos_banco: list[TipoBancoSaida]
     objetos: list[FonteSaida]
+
+
+class ConexaoEntrada(BaseModel):
+    nome: str = Field(min_length=2, max_length=40)
+    tipo: TipoBanco
+    servidor: str = Field("", max_length=255)
+    porta: int | None = Field(None, ge=1, le=65535)
+    banco: str = Field("", max_length=500)
+    usuario: str = Field("", max_length=200)
+    senha: str = Field("", max_length=500)
+    opcoes: dict[str, str] = {}
 
 
 class DescobertoSaida(BaseModel):
@@ -58,7 +102,8 @@ class DescobertoSaida(BaseModel):
 
 
 class LiberarSql(BaseModel):
-    nome: str = Field(min_length=1, max_length=260)
+    nome: str = Field(min_length=1, max_length=260)  # esquema.nome, como o banco mostra
+    conexao: str = CONEXAO_PRINCIPAL
     tipo: TipoUso
     descricao: str = Field("", max_length=300)
 
@@ -110,12 +155,48 @@ def _saida(o: Any, origem: str, usos: dict[str, list[str]]) -> FonteSaida:
         colunas=list(o.colunas),
         habilitado=getattr(o, "habilitado", True),
         em_uso=sorted(usos.get(o.nome, [])),
+        conexao=getattr(o, "conexao", "") if origem == "sql" else "",
         metodo=getattr(o, "metodo", "") if origem == "http" else "",
         url=getattr(o, "url", "") if origem == "http" else "",
         cabecalhos={k: MASCARA for k in getattr(o, "cabecalhos", {})},
         caminho_resposta=getattr(o, "caminho_resposta", ""),
         atualizado_por=getattr(o, "atualizado_por", None),
     )
+
+
+def _conexoes(catalogo: CatalogoDep) -> list[ConexaoSaida]:
+    contagem: dict[str, int] = {}
+    for o in catalogo.fontes.listar():
+        if o.origem == "sql":
+            contagem[o.conexao] = contagem.get(o.conexao, 0) + 1
+    saida = []
+    if catalogo.principal is not None:
+        dialeto = catalogo.principal.dialeto
+        saida.append(
+            ConexaoSaida(
+                nome=CONEXAO_PRINCIPAL,
+                tipo=dialeto,
+                tipo_nome=TIPOS_BANCO[dialeto].nome if dialeto in TIPOS_BANCO else dialeto,
+                principal=True,
+                objetos=contagem.get(CONEXAO_PRINCIPAL, 0),
+            )
+        )
+    for c in catalogo.fontes.conexoes():
+        saida.append(
+            ConexaoSaida(
+                nome=c.nome,
+                tipo=c.tipo,
+                tipo_nome=TIPOS_BANCO[c.tipo].nome,
+                servidor=c.servidor,
+                porta=c.porta,
+                banco=c.banco,
+                usuario=c.usuario,
+                senha=MASCARA if c.senha else "",
+                opcoes=c.opcoes,
+                objetos=contagem.get(c.nome, 0),
+            )
+        )
+    return saida
 
 
 @router.get("")
@@ -126,26 +207,94 @@ def listar(_eu: DevDep, catalogo: CatalogoDep, repo: RepoDep) -> Fontes:
     objetos += [
         _saida(p, "exemplo", usos) for n, p in sorted(catalogo._exemplos.items()) if n not in reais
     ]
-    return Fontes(sql_configurado=catalogo.sql is not None, objetos=objetos)
+    tipos = [TipoBancoSaida(id=t.id, nome=t.nome, porta=t.porta) for t in TIPOS_BANCO.values()]
+    return Fontes(conexoes=_conexoes(catalogo), tipos_banco=tipos, objetos=objetos)
 
 
-def _descobrir(catalogo: CatalogoDep) -> list[Descoberto]:
-    if catalogo.sql is None:
+# ---------- conexões de banco ----------
+
+
+@router.put("/conexoes")
+def gravar_conexao(dados: ConexaoEntrada, eu: DevDep, catalogo: CatalogoDep) -> ConexaoSaida:
+    """Cadastra ou edita uma conexão (a senha mascarada mantém a guardada)."""
+    if dados.tipo != "sqlite" and not (dados.servidor.strip() and dados.banco.strip()):
         raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "A integração com o SQL Server não está configurada (BPM_INTEGRACAO_SQL).",
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Informe o servidor e o nome do banco."
         )
+    if dados.tipo == "sqlite" and not dados.banco.strip():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Informe o caminho do arquivo.")
+    c = Conexao(
+        nome=dados.nome.strip().lower(),
+        tipo=dados.tipo,
+        servidor=dados.servidor.strip(),
+        porta=dados.porta,
+        banco=dados.banco.strip(),
+        usuario=dados.usuario.strip(),
+        senha=dados.senha,
+        opcoes={k.strip(): v.strip() for k, v in dados.opcoes.items() if k.strip()},
+    )
     try:
-        return catalogo.sql.descobrir()
-    except Exception as erro:
+        catalogo.fontes.gravar_conexao(c, eu.login)
+    except RegraFonteViolada as erro:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(erro)) from erro
+    return next(x for x in _conexoes(catalogo) if x.nome == c.nome and not x.principal)
+
+
+@router.delete("/conexoes/{nome}", status_code=status.HTTP_204_NO_CONTENT)
+def remover_conexao(nome: str, _eu: DevDep, catalogo: CatalogoDep) -> None:
+    if catalogo.fontes.conexao(nome) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Conexão não encontrada")
+    try:
+        catalogo.fontes.remover_conexao(nome)
+    except RegraFonteViolada as erro:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(erro)) from erro
+
+
+def _executor(catalogo: CatalogoDep, conexao: str) -> ExecutorBanco:
+    ex = catalogo.executor(conexao)
+    if ex is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "Conexão não encontrada."
+            if conexao
+            else "A conexão principal não está configurada (BPM_INTEGRACAO_SQL).",
+        )
+    return ex
+
+
+@router.post("/conexoes/testar")
+def testar_conexao(conexao: str, _eu: DevDep, catalogo: CatalogoDep) -> dict[str, str]:
+    try:
+        _executor(catalogo, conexao).testar()
+    except ErroDaIntegracao as erro:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Não conectou: {erro}") from erro
+    return {"resultado": "Conectou."}
+
+
+def _descobrir(catalogo: CatalogoDep, conexao: str) -> list[Descoberto]:
+    ex = _executor(catalogo, conexao)
+    try:
+        return ex.descobrir()
+    except ErroDaIntegracao as erro:
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, f"Não deu para ler o banco: {erro}"
         ) from erro
 
 
+def nome_no_catalogo(conexao: str, nome_banco: str) -> str:
+    """Como os processos chamam o objeto: `conexão.esquema.nome` (a principal, sem a conexão)."""
+    return f"{conexao}.{nome_banco}" if conexao else nome_banco
+
+
 @router.get("/sql/descobrir")
-def descobrir(_eu: DevDep, catalogo: CatalogoDep) -> list[DescobertoSaida]:
-    liberados = {o.nome for o in catalogo.fontes.listar() if o.origem == "sql"}
+def descobrir(
+    _eu: DevDep, catalogo: CatalogoDep, conexao: str = CONEXAO_PRINCIPAL
+) -> list[DescobertoSaida]:
+    liberados = {
+        o.nome_banco or o.nome
+        for o in catalogo.fontes.listar()
+        if o.origem == "sql" and o.conexao == conexao
+    }
     return [
         DescobertoSaida(
             nome=d.nome,
@@ -154,12 +303,13 @@ def descobrir(_eu: DevDep, catalogo: CatalogoDep) -> list[DescobertoSaida]:
             colunas=list(d.colunas),
             liberado=d.nome in liberados,
         )
-        for d in _descobrir(catalogo)
+        for d in _descobrir(catalogo, conexao)
     ]
 
 
-def _do_banco(catalogo: CatalogoDep, nome: str) -> Descoberto:
-    achado = next((d for d in _descobrir(catalogo) if d.nome.lower() == nome.lower()), None)
+def _do_banco(catalogo: CatalogoDep, conexao: str, nome: str) -> Descoberto:
+    achados = _descobrir(catalogo, conexao)
+    achado = next((d for d in achados if d.nome.lower() == nome.lower()), None)
     if achado is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"{nome} não existe no banco.")
     return achado
@@ -169,17 +319,18 @@ def _do_banco(catalogo: CatalogoDep, nome: str) -> Descoberto:
 def liberar_sql(dados: LiberarSql, eu: DevDep, catalogo: CatalogoDep, repo: RepoDep) -> FonteSaida:
     """Libera um objeto do banco: parâmetros e colunas lidos do próprio banco."""
     try:
-        citar(dados.nome)
+        partes(dados.nome)
     except NomeInvalido as erro:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Nome inválido.") from erro
-    d = _do_banco(catalogo, dados.nome)
+    d = _do_banco(catalogo, dados.conexao, dados.nome)
     if dados.tipo == "acao" and d.objeto != "proc":
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "Só procedures podem ser usadas como ação."
         )
-    anterior = catalogo.fontes.obter(d.nome)
+    nome = nome_no_catalogo(dados.conexao, d.nome)
+    anterior = catalogo.fontes.obter(nome)
     obj = ObjetoCatalogo(
-        nome=d.nome,
+        nome=nome,
         origem="sql",
         tipo=dados.tipo,
         objeto=d.objeto,
@@ -187,6 +338,8 @@ def liberar_sql(dados: LiberarSql, eu: DevDep, catalogo: CatalogoDep, repo: Repo
         parametros=d.parametros,
         colunas=d.colunas,
         escalar=d.escalar,
+        conexao=dados.conexao,
+        nome_banco=d.nome,
         habilitado=anterior.habilitado if anterior else True,
     )
     try:
@@ -202,7 +355,7 @@ def atualizar_sql(nome: str, eu: DevDep, catalogo: CatalogoDep, repo: RepoDep) -
     obj = catalogo.fontes.obter(nome)
     if obj is None or obj.origem != "sql":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Fonte não encontrada")
-    d = _do_banco(catalogo, nome)
+    d = _do_banco(catalogo, obj.conexao, obj.nome_banco or obj.nome)
     novo = ObjetoCatalogo(
         **{
             **obj.__dict__,
@@ -210,6 +363,7 @@ def atualizar_sql(nome: str, eu: DevDep, catalogo: CatalogoDep, repo: RepoDep) -
             "parametros": d.parametros,
             "colunas": d.colunas,
             "escalar": d.escalar,
+            "nome_banco": d.nome,
         }
     )
     return _saida(catalogo.fontes.gravar(novo, eu.login), "sql", _usos(repo))

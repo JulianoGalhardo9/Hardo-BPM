@@ -98,6 +98,8 @@ export interface Fonte {
   colunas: string[];
   habilitado: boolean;
   em_uso: string[];
+  /** Banco: de qual conexão ("" = a principal, da variável BPM_INTEGRACAO_SQL). */
+  conexao: string;
   metodo: string;
   url: string;
   cabecalhos: Record<string, string>;
@@ -105,8 +107,26 @@ export interface Fonte {
   atualizado_por: string | null;
 }
 
+export type TipoBanco = "postgresql" | "mysql" | "mssql" | "oracle" | "sqlite";
+
+/** Um banco de dados da empresa (a senha nunca volta da API: vem mascarada). */
+export interface ConexaoBanco {
+  nome: string;
+  tipo: TipoBanco;
+  tipo_nome: string;
+  servidor: string;
+  porta: number | null;
+  banco: string;
+  usuario: string;
+  senha: string;
+  opcoes: Record<string, string>;
+  principal: boolean;
+  objetos: number;
+}
+
 export interface Fontes {
-  sql_configurado: boolean;
+  conexoes: ConexaoBanco[];
+  tipos_banco: { id: TipoBanco; nome: string; porta: number | null }[];
   objetos: Fonte[];
 }
 
@@ -702,9 +722,18 @@ export const api = {
   definirSenhaProvisoria: (id: number, senha: string) =>
     requisicao<UsuarioAdmin>(`/api/admin/usuarios/${id}/senha`, { method: "POST", body: JSON.stringify({ senha }) }),
   fontes: () => requisicao<Fontes>("/api/admin/fontes"),
-  descobrirSql: () => requisicao<ObjetoDescoberto[]>("/api/admin/fontes/sql/descobrir"),
-  liberarSql: (nome: string, tipo: UsoFonte, descricao: string) =>
-    requisicao<Fonte>("/api/admin/fontes/sql", { method: "POST", body: JSON.stringify({ nome, tipo, descricao }) }),
+  descobrirSql: (conexao: string) =>
+    requisicao<ObjetoDescoberto[]>(`/api/admin/fontes/sql/descobrir?conexao=${encodeURIComponent(conexao)}`),
+  liberarSql: (conexao: string, nome: string, tipo: UsoFonte, descricao: string) =>
+    requisicao<Fonte>("/api/admin/fontes/sql", { method: "POST", body: JSON.stringify({ conexao, nome, tipo, descricao }) }),
+  gravarConexao: (c: Omit<ConexaoBanco, "tipo_nome" | "principal" | "objetos">) =>
+    requisicao<ConexaoBanco>("/api/admin/fontes/conexoes", { method: "PUT", body: JSON.stringify(c) }),
+  testarConexao: (conexao: string) =>
+    requisicao<{ resultado: string }>(`/api/admin/fontes/conexoes/testar?conexao=${encodeURIComponent(conexao)}`, { method: "POST" }),
+  removerConexao: async (nome: string) => {
+    const r = await fetch(`/api/admin/fontes/conexoes/${encodeURIComponent(nome)}`, { method: "DELETE", credentials: "same-origin" });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? `Erro ${r.status}`);
+  },
   atualizarSql: (nome: string) =>
     requisicao<Fonte>(`/api/admin/fontes/sql/${encodeURIComponent(nome)}/atualizar`, { method: "POST" }),
   gravarHttp: (dados: FonteHttpEntrada) =>

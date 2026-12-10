@@ -15,8 +15,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.api import admin, auth, construtor, deps, fontes, pedidos, processos, suporte
+from app.catalogo.banco import ExportadorSql
 from app.catalogo.catalogo import Catalogo
-from app.catalogo.sql import ExportadorSql
 from app.config import Settings, get_settings
 from app.infra.armazem import ArmazemBanco
 from app.infra.exemplos import funcoes_exemplo, processos_exemplo, usuarios_exemplo
@@ -111,9 +111,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     preparar_repositorios(settings.carregar_exemplos)
     processos._catalogo = Catalogo(settings, com_exemplos=settings.carregar_exemplos)
-    if settings.exportacao_gravar and processos._catalogo.sql is not None:
+    principal = processos._catalogo.principal
+    if settings.exportacao_gravar and principal is not None and principal.dialeto == "mssql":
         # Exportar dados ligado de propósito: grava nas tabelas configuradas em cada processo
-        processos.EXPORTADOR = ExportadorSql(processos._catalogo.sql)
+        processos.EXPORTADOR = ExportadorSql(principal)
     url = settings.url_banco
     armazem = armazem_da_api(url) if url else None
 
