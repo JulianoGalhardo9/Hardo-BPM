@@ -180,3 +180,54 @@ def test_arquivo_do_banco_so_para_o_dono(tmp_path: Path) -> None:
     arquivo = tmp_path / "dados" / "hardo.db"
     assert stat.S_IMODE(arquivo.stat().st_mode) == 0o600
     assert stat.S_IMODE(arquivo.parent.stat().st_mode) == 0o700
+
+
+def test_espera_o_banco_ficar_disponivel(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    from app.infra import armazem
+
+    tentativas = []
+    original = armazem._metadata.create_all
+
+    def criar(motor: Any) -> None:
+        tentativas.append(1)
+        if len(tentativas) < 3:  # o banco ainda subindo
+            raise OperationalError("conectar", {}, Exception("connection refused"))
+        original(motor)
+
+    monkeypatch.setattr(armazem._metadata, "create_all", criar)
+    monkeypatch.setattr("app.infra.armazem.time.sleep", lambda _s: None)
+    ArmazemBanco(_url(tmp_path), {"f": lambda: RepositorioFuncoesMemoria([])})
+    assert len(tentativas) == 3
+
+
+def test_comando_de_senha_provisoria_e_admin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from app import cli
+    from app.api import deps
+    from app.config import Settings, get_settings
+    from app.infra.senhas import confere
+    from app.infra.usuarios import RegistroUsuario
+    from app.main import armazem_da_api, preparar_repositorios
+
+    url = _url(tmp_path)
+    preparar_repositorios(False)
+    deps._repo_memoria.incluir_exemplo(RegistroUsuario(1, "maria@empresa.com", "Maria", None))
+    armazem_da_api(url).salvar()
+    s = Settings(database_url=url, _env_file=None)
+    monkeypatch.setattr(cli, "get_settings", lambda: s)
+
+    assert cli.main(["senha", "ninguem@empresa.com"]) == 1
+    assert cli.main(["senha", "maria@empresa.com"]) == 0
+    provisoria = capsys.readouterr().out.split(": ")[1].split()[0]
+    assert cli.main(["admin", "maria@empresa.com"]) == 0
+
+    preparar_repositorios(False)  # "liga o sistema de novo"
+    armazem_da_api(url).carregar()
+    maria = deps._repo_memoria.por_credencial("maria@empresa.com")
+    assert maria is not None and maria.perfil == "admin" and maria.trocar_senha
+    assert confere(provisoria, maria.senha_hash)
+    assert cli.main(["outra"]) == 2
+    get_settings.cache_clear()

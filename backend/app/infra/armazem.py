@@ -21,6 +21,7 @@ import hashlib
 import json
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,6 +42,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import OperationalError
 
 from app.infra.codec import de_json, para_json
 
@@ -70,6 +72,22 @@ def criar_motor_banco(url: str) -> Engine:
     return create_engine(url, **argumentos)
 
 
+def _esperar_o_banco(motor: Engine, tentativas: int = 20, intervalo: float = 3.0) -> None:
+    """Cria a tabela; se o banco ainda está subindo (ex.: no Docker, junto com a API), espera
+    até um minuto antes de desistir."""
+    for tentativa in range(1, tentativas + 1):
+        try:
+            _metadata.create_all(motor)
+            return
+        except OperationalError:
+            if tentativa == tentativas:
+                raise
+            log.warning(
+                "Aguardando o banco de dados ficar disponível (%d/%d)", tentativa, tentativas
+            )
+            time.sleep(intervalo)
+
+
 def _proteger_arquivo(url: str) -> None:
     """SQLite: o arquivo do banco (e a pasta) só para o usuário do sistema que roda a API."""
     u = make_url(url)
@@ -96,7 +114,7 @@ class ArmazemBanco:
     def __init__(self, url: str, objetos: dict[str, Callable[[], Any]]) -> None:
         """`objetos`: nome → função que devolve o repositório atual (os testes os trocam)."""
         self.motor = criar_motor_banco(url)
-        _metadata.create_all(self.motor)
+        _esperar_o_banco(self.motor)
         _proteger_arquivo(url)
         self._objetos = objetos
         self._trava = threading.Lock()

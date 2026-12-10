@@ -12,6 +12,9 @@
 
 </div>
 
+> [!TIP]
+> **Guia completo:** instalação (com e sem Docker), todas as configurações, como montar processos, o uso de cada tela, backup, atualização, segurança e solução de problemas estão em **[docs/GUIA.md](docs/GUIA.md)**.
+
 ---
 
 ## O que é
@@ -148,6 +151,20 @@ Para usar de verdade, o sistema roda num servidor da empresa (Windows ou Linux),
 | **Um servidor de e-mail (SMTP)** | Avisar as pessoas por e-mail | Não |
 | **Login corporativo com OIDC** (Google Workspace, Microsoft Entra ID, Okta, Keycloak) | Entrar com a conta da empresa, sem senha própria do sistema | Não |
 
+### Jeito mais fácil: Docker
+
+Com o [Docker](https://docs.docker.com/get-docker/) instalado no servidor, na pasta do projeto:
+
+```bash
+cp backend/.env.example .env        # depois preencha BPM_SESSION_SECRET e BPM_URL_SISTEMA
+docker compose up -d                # com PostgreSQL: docker compose --profile postgres up -d
+docker compose logs hardo-bpm       # mostra o código de instalação do primeiro acesso
+```
+
+O sistema fica em `http://servidor:8000`, com o banco num volume do Docker. Os detalhes (PostgreSQL, SQL Server, HTTPS, backup) estão no [guia](docs/GUIA.md#3-instalar-com-docker-recomendado).
+
+### Sem Docker
+
 **1. Baixe o projeto e instale os programas** do passo anterior no servidor.
 
 **2. Prepare as telas** (uma vez, e de novo a cada atualização):
@@ -223,7 +240,7 @@ Preencha as variáveis `BPM_SMTP_*` com o servidor de e-mail da empresa para que
 - **Um processo por banco:** ligue um processo só do sistema para cada banco. Com vários ao mesmo tempo, os dados podem se perder.
 - **Tamanho:** os dados ficam carregados na memória enquanto o sistema roda. Para dezenas de milhares de pedidos está bem; volumes muito maiores pedem outra arquitetura.
 - **Etapas automáticas sem nova tentativa:** se a API ou a procedure chamada falhar, o pedido se encerra com "Erro de automação" e o administrador vê o motivo em Administração › Protocolos.
-- **Ainda sem uso em produção:** o sistema tem testes automáticos e foi testado com SQLite. PostgreSQL, SQL Server, o login corporativo e o e-mail estão prontos, mas ainda não foram postos à prova em uma empresa de verdade. Comece por um piloto com um processo.
+- **Ainda sem uso em produção:** o sistema tem testes automáticos e foi testado com SQLite e PostgreSQL, também pelo Docker. SQL Server, MySQL, Oracle, o login corporativo e o e-mail estão prontos, mas ainda não foram postos à prova em uma empresa de verdade. Comece por um piloto com um processo.
 
 ## Perguntas frequentes
 

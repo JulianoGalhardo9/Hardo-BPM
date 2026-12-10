@@ -1,0 +1,44 @@
+# Hardo BPM com Docker. Antes de subir: cp backend/.env.example .env e preencha (veja docs/GUIA.md).
+#
+#   docker compose up -d                       só o sistema, com SQLite (um arquivo no volume)
+#   docker compose --profile postgres up -d    sistema + PostgreSQL
+#   docker compose logs hardo-bpm              mostra o código de instalação no 1º acesso
+
+services:
+  hardo-bpm:
+    build:
+      context: .
+      args:
+        SQLSERVER: "${SQLSERVER:-0}"  # 1 = inclui o driver do SQL Server
+    image: hardo-bpm:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      BPM_PASTA_TELAS: /app/frontend/dist
+      # IP do proxy com HTTPS na frente (para o sistema ver o IP de quem acessa)
+      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-127.0.0.1}"
+    ports:
+      - "${PORTA:-8000}:8000"
+    volumes:
+      - hardo-dados:/app/backend/dados
+
+  # Opcional: banco PostgreSQL só do Hardo BPM. No .env, use:
+  # BPM_DATABASE_URL=postgresql+psycopg://hardo:${POSTGRES_SENHA}@postgres/hardo
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hardo
+      POSTGRES_USER: hardo
+      POSTGRES_PASSWORD: "${POSTGRES_SENHA:-}"  # obrigatória com o perfil postgres
+    volumes:
+      - hardo-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hardo -d hardo"]
+      interval: 10s
+      retries: 5
+
+volumes:
+  hardo-dados:
+  hardo-postgres:
