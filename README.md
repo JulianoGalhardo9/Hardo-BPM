@@ -235,13 +235,6 @@ Em **Administração › Fontes de dados**, o administrador escolhe o que os pro
 
 Preencha as variáveis `BPM_SMTP_*` com o servidor de e-mail da empresa para que as pessoas recebam os avisos de tarefa nova, aprovação, reprovação e conclusão.
 
-## Limites conhecidos
-
-- **Um processo por banco:** ligue um processo só do sistema para cada banco. Com vários ao mesmo tempo, os dados podem se perder.
-- **Tamanho:** os dados ficam carregados na memória enquanto o sistema roda. Para dezenas de milhares de pedidos está bem; volumes muito maiores pedem outra arquitetura.
-- **Etapas automáticas sem nova tentativa:** se a API ou a procedure chamada falhar, o pedido se encerra com "Erro de automação" e o administrador vê o motivo em Administração › Protocolos.
-- **Ainda sem uso em produção:** o sistema tem testes automáticos e foi testado com SQLite e PostgreSQL, também pelo Docker. SQL Server, MySQL, Oracle, o login corporativo e o e-mail estão prontos, mas ainda não foram postos à prova em uma empresa de verdade. Comece por um piloto com um processo.
-
 ## Perguntas frequentes
 
 **É gratuito?**

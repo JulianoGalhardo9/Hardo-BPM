@@ -51,7 +51,7 @@ O sistema tem duas áreas:
 | Área | Quem vê | O que tem |
 | --- | --- | --- |
 | **Workspace** | Todos | Processos (abrir pedidos), Pendências (tarefas) e Acompanhar (meus pedidos) |
-| **Administração** | Só admins | Protocolos, Usuários, Construtor, Fontes de dados, E-mails e Log de acessos |
+| **Administração** | Só admins | Protocolos, Usuários, Construtor, Fontes de dados e Log de acessos |
 
 ---
 
@@ -335,7 +335,7 @@ Se a senha do banco tiver caracteres especiais (`@`, `:`, `/`, `#`), troque-os p
 
 | Variável | Padrão | O que faz |
 | --- | --- | --- |
-| `BPM_SMTP_SERVIDOR` | vazio | Servidor SMTP. Vazio: os e-mails só ficam registrados em Administração › E-mails. |
+| `BPM_SMTP_SERVIDOR` | vazio | Servidor SMTP. Vazio: os e-mails não saem, só ficam registrados como "Simulado". |
 | `BPM_SMTP_PORTA` | `587` | Porta do SMTP. |
 | `BPM_SMTP_SEGURANCA` | `starttls` | `starttls`, `ssl` ou `nenhuma`. |
 | `BPM_SMTP_USUARIO` / `BPM_SMTP_SENHA` | vazio | Login do SMTP. |
@@ -418,6 +418,8 @@ O login com senha e o login corporativo podem funcionar juntos. Para usar só o 
 ## 10. Fontes de dados (bancos e APIs)
 
 Em **Administração › Fontes de dados**, o admin decide o que os processos podem usar dos outros sistemas da empresa. Nada é usado sem estar liberado aqui.
+
+A aba **Liberadas** mostra um bloco por processo, com o que cada um usa separado em procedures, funções, views, tabelas e APIs. Uma fonte usada por mais de um processo aparece em cada bloco ("Também em: …"); as liberadas que nenhum processo usa ficam no bloco **Sem processo**, no fim. A busca procura pelo nome da fonte ou do processo.
 
 ### Para que cada fonte serve
 
@@ -600,7 +602,6 @@ Para os admins, em **Administração**:
   - cada chamada a banco ou API, com os parâmetros, o retorno e o erro;
   - **Copiar resumo** (para um chamado), **Ver como o usuário vê** e **Cancelar pedido**.
 - **Erro de automação:** se uma etapa automática falha, o pedido se encerra sozinho. Quem pediu é avisado, sem o motivo técnico, e orientado a abrir um chamado. O motivo fica na aba **Automações** do protocolo.
-- **E-mails:** tudo o que o sistema mandou (ou mandaria, sem SMTP), com a situação de cada um.
 - **Log de acessos:** cada entrada, saída e tentativa barrada, com data, pessoa, forma de login e IP.
 
 ---
@@ -722,8 +723,7 @@ O que a empresa precisa garantir:
 | Testar conexão em Fontes de dados: "Não conectou" | Confira servidor, porta, firewall, usuário e senha. No SQL Server, o driver ODBC precisa estar instalado (Docker: `SQLSERVER=1`). |
 | A lista do formulário vem vazia | Teste a fonte em Fontes de dados; confira se os parâmetros estão ligados aos campos certos e se o filtro de retorno faz sentido. |
 | Pedido encerrado com "Erro de automação" | Veja o motivo em Protocolos › Automações. Corrija na fonte de dados ou no outro sistema e peça para a pessoa abrir o pedido de novo. |
-| E-mails "Simulado" | O `BPM_SMTP_SERVIDOR` está vazio. |
-| E-mails com "Erro" | Confira servidor, porta, segurança, usuário e senha do SMTP em Administração › E-mails. |
+| E-mails não chegam | Veja "Falha ao enviar o e-mail" no log da API e confira servidor, porta, segurança, usuário e senha do SMTP (`BPM_SMTP_*`). Com `BPM_SMTP_SERVIDOR` vazio, nada sai. |
 | A página mostra o sistema mas não carrega dados | Confira o `/health` e o log. Se a tela foi preparada sem a API (`npm run dev`), use a porta da API (`8000`). |
 
 ### Comandos de manutenção

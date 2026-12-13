@@ -47,7 +47,9 @@ export default function Fontes() {
 
   const visiveis = useMemo(() => {
     const t = busca.trim().toLowerCase();
-    return (dados?.objetos ?? []).filter((o) => !t || `${o.nome} ${o.descricao}`.toLowerCase().includes(t));
+    const nomes = dados?.processos ?? {};
+    return (dados?.objetos ?? []).filter((o) => !t ||
+      `${o.nome} ${o.descricao} ${o.em_uso.map((c) => `${c} ${nomes[c] ?? ""}`).join(" ")}`.toLowerCase().includes(t));
   }, [dados, busca]);
 
   return (
@@ -70,55 +72,33 @@ export default function Fontes() {
         <>
           <div className="relative max-w-md">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input aria-label="Buscar fonte" placeholder="Buscar pelo nome" className="pl-9" value={busca} onChange={(e) => setBusca(e.target.value)} />
+            <Input aria-label="Buscar fonte" placeholder="Buscar pelo nome ou pelo processo" className="pl-9" value={busca} onChange={(e) => setBusca(e.target.value)} />
           </div>
           {!dados ? <Skeleton className="h-40" /> : visiveis.length === 0 ? (
-            <Card className="p-8 text-center text-sm text-muted-foreground">Nenhuma fonte liberada ainda. Use as abas Bancos de dados ou APIs.</Card>
+            <Card className="p-8 text-center text-sm text-muted-foreground">
+              {busca.trim() ? "Nenhuma fonte com esse nome." : "Nenhuma fonte liberada ainda. Use as abas Bancos de dados ou APIs."}
+            </Card>
           ) : (
-            <div className="flex flex-col gap-2">
-              {visiveis.map((o) => (
-                <Card key={o.nome} className={cn("flex flex-col gap-3 p-4 transition-colors hover:border-zinc-300 md:flex-row md:items-center", !o.habilitado && "opacity-60")}>
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-sm font-semibold break-all">{o.nome}</span>
-                      <Badge variant="outline">{ORIGEM[o.origem]}</Badge>
-                      <Badge variant="taffy">{rotuloUso(o.tipo)}</Badge>
-                      {o.origem === "sql" && <Badge variant="outline">{o.objeto}{o.conexao ? ` · ${o.conexao}` : ""}</Badge>}
-                      {!o.habilitado && <Badge variant="aviso">Desligada</Badge>}
-                    </div>
-                    {o.descricao && <p className="text-sm text-muted-foreground">{o.descricao}</p>}
-                    <p className="text-xs text-muted-foreground">
-                      Recebe: {o.parametros.length ? o.parametros.join(", ") : "nada"} · Devolve: {o.colunas.length ? o.colunas.join(", ") : "—"}
-                      {o.em_uso.length > 0 && <> · Em uso: {o.em_uso.join(", ")}</>}
-                    </p>
+            <div className="flex flex-col gap-4">
+              {porProcesso(visiveis, dados.processos).map((g) => (
+                <Card key={g.codigo ?? ""} className="flex flex-col gap-4 p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {g.codigo ? <Badge variant="taffy" className="font-mono">{g.codigo}</Badge> : <Badge variant="outline">Sem processo</Badge>}
+                    <span className="font-semibold">{g.codigo ? g.nome : "Liberadas, mas nenhum processo usa"}</span>
+                    <span className="text-xs text-muted-foreground">· {g.total} fonte(s)</span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {o.origem !== "exemplo" && (
-                      <label className="mr-2 inline-flex items-center gap-2 text-sm">
-                        <Checkbox checked={o.habilitado} onCheckedChange={(v) =>
-                          void agir(() => api.mudarFonte(o.nome, { habilitado: v === true }), v ? "Fonte ligada." : "Fonte desligada.")} />
-                        Ligada
-                      </label>
-                    )}
-                    {o.tipo !== "acao" && o.habilitado && (
-                      <Button size="sm" variant="outline" onClick={() => setTestando(o)}><Play /> Testar</Button>
-                    )}
-                    {o.origem === "sql" && (
-                      <Button size="sm" variant="ghost" aria-label={`Atualizar ${o.nome} do banco`}
-                        onClick={() => void agir(() => api.atualizarSql(o.nome), "Parâmetros e colunas relidos do banco.")}><RefreshCw /></Button>
-                    )}
-                    {o.origem === "http" && (
-                      <Button size="sm" variant="ghost" aria-label={`Editar ${o.nome}`} onClick={() => setEditando({
-                        nome: o.nome, tipo: o.tipo, descricao: o.descricao, metodo: o.metodo as FonteHttpEntrada["metodo"], url: o.url,
-                        cabecalhos: o.cabecalhos, parametros: o.parametros, colunas: o.colunas, caminho_resposta: o.caminho_resposta,
-                      })}><Pencil /></Button>
-                    )}
-                    {o.origem !== "exemplo" && (
-                      <Button size="sm" variant="ghost" aria-label={`Remover ${o.nome}`} className="text-destructive"
-                        onClick={() => window.confirm(`Remover ${o.nome}? Os processos não poderão mais usá-la.`) &&
-                          void agir(() => api.removerFonte(o.nome), "Fonte removida.")}><Trash2 /></Button>
-                    )}
-                  </div>
+                  {g.tipos.map(([tipo, objetos]) => (
+                    <section key={tipo} className="flex flex-col gap-1.5">
+                      <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{tipo} ({objetos.length})</h3>
+                      {objetos.map((o) => (
+                        <LinhaFonte key={o.nome} fonte={o} outros={o.em_uso.filter((c) => c !== g.codigo)}
+                          aoTestar={() => setTestando(o)} aoEditar={() => setEditando({
+                            nome: o.nome, tipo: o.tipo, descricao: o.descricao, metodo: o.metodo as FonteHttpEntrada["metodo"], url: o.url,
+                            cabecalhos: o.cabecalhos, parametros: o.parametros, colunas: o.colunas, caminho_resposta: o.caminho_resposta,
+                          })} agir={agir} />
+                      ))}
+                    </section>
+                  ))}
                 </Card>
               ))}
             </div>
@@ -148,6 +128,77 @@ export default function Fontes() {
         <DialogoHttp inicial={editando} aoFechar={() => setEditando(null)}
           aoSalvar={async (d) => { await api.gravarHttp(d); toast.success("API gravada."); setEditando(null); await carregar(); setAba("liberadas"); }} />
       )}
+    </div>
+  );
+}
+
+const TIPOS_OBJETO: [string, (o: Fonte) => boolean][] = [
+  ["Procedures", (o) => o.origem !== "http" && o.objeto === "proc"],
+  ["Funções", (o) => o.origem !== "http" && o.objeto === "funcao"],
+  ["Views", (o) => o.origem !== "http" && o.objeto === "view"],
+  ["Tabelas", (o) => o.origem !== "http" && o.objeto === "tabela"],
+  ["APIs (HTTP)", (o) => o.origem === "http"],
+];
+
+interface GrupoProcesso { codigo: string | null; nome: string; total: number; tipos: [string, Fonte[]][] }
+
+/** Um bloco por processo (e um no fim para as que nenhum processo usa), separado por tipo de objeto. */
+function porProcesso(objetos: Fonte[], processos: Record<string, string>): GrupoProcesso[] {
+  const codigos = [...new Set(objetos.flatMap((o) => o.em_uso))].sort();
+  const grupos = [...codigos, null].map((codigo) => {
+    const deles = objetos.filter((o) => (codigo ? o.em_uso.includes(codigo) : o.em_uso.length === 0));
+    const tipos = TIPOS_OBJETO.map(([rotulo, e]) => [rotulo, deles.filter(e)] as [string, Fonte[]]);
+    const outros = deles.filter((o) => !TIPOS_OBJETO.some(([, e]) => e(o)));
+    if (outros.length) tipos.push(["Outros", outros]);
+    return { codigo, nome: codigo ? processos[codigo] ?? codigo : "", total: deles.length, tipos: tipos.filter(([, l]) => l.length) };
+  });
+  return grupos.filter((g) => g.total > 0);
+}
+
+function LinhaFonte({ fonte: o, outros, aoTestar, aoEditar, agir }: {
+  fonte: Fonte; outros: string[]; aoTestar: () => void; aoEditar: () => void;
+  agir: (acao: () => Promise<unknown>, ok: string) => Promise<void>;
+}) {
+  return (
+    <div className={cn("flex flex-col gap-2 rounded-lg border px-3 py-2.5 transition-colors hover:border-zinc-300 hover:bg-muted/40 md:flex-row md:items-center", !o.habilitado && "opacity-60")}>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-sm font-semibold break-all">{o.nome}</span>
+          <Badge variant="outline">{ORIGEM[o.origem]}</Badge>
+          <Badge variant="taffy">{rotuloUso(o.tipo)}</Badge>
+          {o.origem === "sql" && o.conexao && <Badge variant="outline">{o.conexao}</Badge>}
+          {!o.habilitado && <Badge variant="aviso">Desligada</Badge>}
+        </div>
+        {o.descricao && <p className="text-sm text-muted-foreground">{o.descricao}</p>}
+        <p className="text-xs text-muted-foreground">
+          Recebe: {o.parametros.length ? o.parametros.join(", ") : "nada"} · Devolve: {o.colunas.length ? o.colunas.join(", ") : "—"}
+          {outros.length > 0 && <> · Também em: {outros.join(", ")}</>}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {o.origem !== "exemplo" && (
+          <label className="mr-2 inline-flex items-center gap-2 text-sm">
+            <Checkbox checked={o.habilitado} onCheckedChange={(v) =>
+              void agir(() => api.mudarFonte(o.nome, { habilitado: v === true }), v ? "Fonte ligada." : "Fonte desligada.")} />
+            Ligada
+          </label>
+        )}
+        {o.tipo !== "acao" && o.habilitado && (
+          <Button size="sm" variant="outline" onClick={aoTestar}><Play /> Testar</Button>
+        )}
+        {o.origem === "sql" && (
+          <Button size="sm" variant="ghost" aria-label={`Atualizar ${o.nome} do banco`}
+            onClick={() => void agir(() => api.atualizarSql(o.nome), "Parâmetros e colunas relidos do banco.")}><RefreshCw /></Button>
+        )}
+        {o.origem === "http" && (
+          <Button size="sm" variant="ghost" aria-label={`Editar ${o.nome}`} onClick={aoEditar}><Pencil /></Button>
+        )}
+        {o.origem !== "exemplo" && (
+          <Button size="sm" variant="ghost" aria-label={`Remover ${o.nome}`} className="text-destructive"
+            onClick={() => window.confirm(`Remover ${o.nome}? Os processos não poderão mais usá-la.`) &&
+              void agir(() => api.removerFonte(o.nome), "Fonte removida.")}><Trash2 /></Button>
+        )}
+      </div>
     </div>
   );
 }

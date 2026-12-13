@@ -30,6 +30,7 @@ from app.catalogo.fontes import (
     RegraFonteViolada,
 )
 from app.catalogo.simulado import ProcedureNaoLiberada
+from app.construtor.definicao import Processo
 from app.construtor.pacote import objetos_usados
 
 router = APIRouter(prefix="/api/admin/fontes", tags=["fontes de dados"])
@@ -80,6 +81,7 @@ class Fontes(BaseModel):
     conexoes: list[ConexaoSaida]
     tipos_banco: list[TipoBancoSaida]
     objetos: list[FonteSaida]
+    processos: dict[str, str] = {}  # código → nome, para agrupar as fontes por processo
 
 
 class ConexaoEntrada(BaseModel):
@@ -135,9 +137,19 @@ class ResultadoTeste(BaseModel):
     total: int
 
 
+def _versoes_atuais(repo: RepoDep) -> list[Processo]:
+    """No ar, na homologação e em rascunho: tudo o que ainda pode usar uma fonte."""
+    versoes = []
+    for codigo in sorted(repo.codigos()):
+        versoes += [
+            v for v in (repo.obter(codigo), repo.homologacao(codigo), repo.rascunho(codigo)) if v
+        ]
+    return versoes
+
+
 def _usos(repo: RepoDep) -> dict[str, list[str]]:
     usos: dict[str, list[str]] = {}
-    for p in repo.listar() + [r for r in (repo.rascunho(x.codigo) for x in repo.listar()) if r]:
+    for p in _versoes_atuais(repo):
         for nome in objetos_usados(p):
             if p.codigo not in usos.setdefault(nome, []):
                 usos[nome].append(p.codigo)
@@ -208,7 +220,12 @@ def listar(_eu: DevDep, catalogo: CatalogoDep, repo: RepoDep) -> Fontes:
         _saida(p, "exemplo", usos) for n, p in sorted(catalogo._exemplos.items()) if n not in reais
     ]
     tipos = [TipoBancoSaida(id=t.id, nome=t.nome, porta=t.porta) for t in TIPOS_BANCO.values()]
-    return Fontes(conexoes=_conexoes(catalogo), tipos_banco=tipos, objetos=objetos)
+    processos: dict[str, str] = {}
+    for p in _versoes_atuais(repo):
+        processos.setdefault(p.codigo, p.nome)
+    return Fontes(
+        conexoes=_conexoes(catalogo), tipos_banco=tipos, objetos=objetos, processos=processos
+    )
 
 
 # ---------- conexões de banco ----------

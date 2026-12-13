@@ -14,7 +14,6 @@ import TrocarSenha from "./pages/TrocarSenha";
 // Administração só é baixada por quem a abre (leva o bpmn-js, que é grande)
 const ConstrutorEditor = lazy(() => import("./pages/ConstrutorEditor"));
 const ConstrutorLista = lazy(() => import("./pages/ConstrutorLista"));
-const Emails = lazy(() => import("./pages/Emails"));
 const LogAcessos = lazy(() => import("./pages/LogAcessos"));
 const Protocolos = lazy(() => import("./pages/Protocolos"));
 const ProtocoloSuporte = lazy(() => import("./pages/ProtocoloSuporte"));
@@ -79,7 +78,6 @@ export default function App() {
             <Route path="admin" element={<Navigate to="/admin/protocolos" replace />} />
             <Route path="admin/usuarios" element={<Usuarios eu={usuario} />} />
             <Route path="admin/acessos" element={<LogAcessos />} />
-            <Route path="admin/emails" element={<Emails />} />
             <Route path="admin/protocolos" element={<Protocolos />} />
             <Route path="admin/protocolos/:protocolo" element={<ProtocoloSuporte />} />
             <Route path="admin/construtor" element={<ConstrutorLista />} />

@@ -4,7 +4,6 @@ import {
   Briefcase,
   ChevronsLeft,
   ClipboardList,
-  Mail,
   FileSearch,
   Database,
   LayoutGrid,
@@ -144,7 +143,6 @@ export default function Layout({ usuario, aoSair }: { usuario: Usuario; aoSair: 
     { rotulo: "Usuários", para: "/admin/usuarios", icone: Users },
     { rotulo: "Construtor", para: "/admin/construtor", icone: Workflow },
     { rotulo: "Fontes de dados", para: "/admin/catalogo", icone: Database },
-    { rotulo: "E-mails", para: "/admin/emails", icone: Mail },
     { rotulo: "Log de acessos", para: "/admin/acessos", icone: ClipboardList },
   ];
   const itens = naAdmin ? admin : workspace;

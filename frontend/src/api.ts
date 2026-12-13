@@ -128,6 +128,8 @@ export interface Fontes {
   conexoes: ConexaoBanco[];
   tipos_banco: { id: TipoBanco; nome: string; porta: number | null }[];
   objetos: Fonte[];
+  /** Código → nome dos processos (no ar, em homologação ou rascunho), para agrupar as fontes. */
+  processos: Record<string, string>;
 }
 
 export interface ObjetoDescoberto {
@@ -206,24 +208,6 @@ export interface AcessoLog {
   resultado: "entrou" | "saiu" | "barrado";
   origem: string;
   ip: string | null;
-}
-
-export interface EmailEnviado {
-  id: number;
-  em: string;
-  para: { nome: string; email: string | null }[];
-  assunto: string;
-  texto: string;
-  protocolo: string | null;
-  link: string | null;
-  situacao: "simulado" | "enviando" | "enviado" | "erro" | "sem_destinatario";
-  erro: string | null;
-  desviado_para: string | null;
-}
-
-export interface EmailsAdmin {
-  config: { smtp: boolean; servidor: string | null; remetente: string; desvio: string | null };
-  emails: EmailEnviado[];
 }
 
 export interface EventoUsuario {
@@ -885,7 +869,6 @@ export const api = {
       body: JSON.stringify({ funcoes }),
     }),
   logAcessos: () => requisicao<AcessoLog[]>("/api/admin/acessos"),
-  emails: () => requisicao<EmailsAdmin>("/api/admin/emails"),
   protocolos: (busca: string, filtro: FiltroProtocolo) =>
     requisicao<ProtocoloResumo[]>(`/api/admin/protocolos?${new URLSearchParams({ busca, filtro })}`),
   suporte: (protocolo: string) => requisicao<Suporte>(`/api/admin/protocolos/${encodeURIComponent(protocolo)}`),
